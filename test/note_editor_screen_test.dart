@@ -51,11 +51,8 @@ void main() {
     expect(DatabaseHelper.getAllNotes(), isEmpty);
   });
 
-  // Skipped: any Hive box write hangs when called from inside testWidgets on
-  // this Flutter/Hive combo - see https://github.com/AnitaMah/DevLog/issues/2
   testWidgets(
       'typing a title and tapping save creates exactly one note',
-      skip: true,
       (tester) async {
     await tester.pumpWidget(const MaterialApp(
       home: NoteEditorScreen(moduleId: 'm1'),
@@ -63,8 +60,10 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.enterText(find.widgetWithText(TextField, 'Note title'), 'My New Note');
-    await tester.tap(find.byIcon(Icons.check));
-    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.byIcon(Icons.check));
+      await tester.pumpAndSettle();
+    });
 
     final notes = DatabaseHelper.getAllNotes();
     expect(notes, hasLength(1));
@@ -72,11 +71,8 @@ void main() {
     expect(notes.first.moduleId, 'm1');
   });
 
-  // Skipped: any Hive box write hangs when called from inside testWidgets on
-  // this Flutter/Hive combo - see https://github.com/AnitaMah/DevLog/issues/2
   testWidgets(
       'typing a tag but not pressing Enter still saves it',
-      skip: true,
       (tester) async {
     // Regression test: the tag input box only turned text into a real tag
     // on Enter (onSubmitted). Typing a tag and then clicking the save
@@ -90,8 +86,10 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Note title'), 'Tagged Note');
     await tester.enterText(find.widgetWithText(TextField, '+ add tag'), 'flutter');
     // Deliberately not pressing Enter - go straight to save.
-    await tester.tap(find.byIcon(Icons.check));
-    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.byIcon(Icons.check));
+      await tester.pumpAndSettle();
+    });
 
     final notes = DatabaseHelper.getAllNotes();
     expect(notes, hasLength(1));
@@ -148,14 +146,16 @@ void main() {
       expect(find.text('Recover unsaved draft?'), findsNothing);
     });
 
-    // Skipped: this path clears the stale draft via a Hive write fired from
-    // a postFrameCallback during the widget's lifecycle, which hangs on this
-    // Flutter/Hive combo inside testWidgets - see
-    // https://github.com/AnitaMah/DevLog/issues/2
     testWidgets('does not prompt when the draft matches the saved note',
-        skip: true, (tester) async {
-      await tester.pumpWidget(MaterialApp(home: NoteEditorScreen(note: noteWithMatchingDraft)));
-      await tester.pumpAndSettle();
+        (tester) async {
+      // This path clears the stale draft via a Hive write fired from a
+      // postFrameCallback during the widget's lifecycle - that write needs
+      // real dart:io, so pumping has to happen inside runAsync (see the
+      // other Hive-writing tests above) rather than on the fake async clock.
+      await tester.runAsync(() async {
+        await tester.pumpWidget(MaterialApp(home: NoteEditorScreen(note: noteWithMatchingDraft)));
+        await tester.pumpAndSettle();
+      });
 
       expect(find.text('Recover unsaved draft?'), findsNothing);
     });

@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'dart:io';
 
 import 'package:dev_log/helpers/image_sanitizer.dart';
+import 'package:dev_log/helpers/picked_file_validation.dart';
 
 class EditProfileScreen extends StatefulWidget {
   const EditProfileScreen({super.key});
@@ -46,8 +47,15 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final pickedFile = await ImagePicker().pickImage(source: ImageSource.gallery);
     if (pickedFile == null) return;
 
-    final sanitizedPath = await sanitizeAndStoreImage(pickedFile.path);
-    setState(() => _selectedAvatar = File(sanitizedPath));
+    try {
+      await validatePickedImage(pickedFile);
+      final sanitizedPath = await sanitizeAndStoreImage(pickedFile.path);
+      if (mounted) setState(() => _selectedAvatar = File(sanitizedPath));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
   }
 
   Future<void> _saveProfile() async {
