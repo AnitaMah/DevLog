@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
@@ -45,7 +44,7 @@ class _ImportPreviewDialogState extends State<ImportPreviewDialog> {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(AppRadius.lg),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: AppGlass.blurSigma, sigmaY: AppGlass.blurSigma),
+          filter: AppGlass.filter(),
           child: Container(
             width: 460,
             padding: const EdgeInsets.all(AppSpacing.xl),

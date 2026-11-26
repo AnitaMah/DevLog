@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -157,7 +155,7 @@ class _NotesScreenState extends State<NotesScreen> {
     return ClipRRect(
       borderRadius: BorderRadius.circular(AppRadius.lg),
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: AppGlass.blurSigma, sigmaY: AppGlass.blurSigma),
+        filter: AppGlass.filter(),
         child: Container(
           decoration: BoxDecoration(
             color: AppGlass.panelBackground,

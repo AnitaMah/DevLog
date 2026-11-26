@@ -113,6 +113,7 @@ class _HomeContentState extends State<HomeContent> {
             ),
             const SizedBox(height: AppSpacing.xl),
             GlassPanel(
+              heavy: true,
               borderRadius: BorderRadius.circular(AppRadius.input),
               child: Container(
                 height: 60,

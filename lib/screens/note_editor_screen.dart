@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
@@ -585,7 +584,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     return ClipRRect(
       borderRadius: BorderRadius.circular(AppRadius.lg),
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: AppGlass.blurSigma, sigmaY: AppGlass.blurSigma),
+        filter: AppGlass.filter(),
         child: Container(
           padding: const EdgeInsets.all(AppSpacing.xl),
           decoration: BoxDecoration(

@@ -37,6 +37,7 @@ class _SearchBarWidgetState extends State<SearchBarWidget> {
         vertical: AppSpacing.sm,
       ),
       child: GlassPanel(
+        heavy: true,
         borderRadius: BorderRadius.circular(AppRadius.input),
         child: SizedBox(
           height: 44,

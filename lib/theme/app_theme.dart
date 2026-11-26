@@ -131,9 +131,50 @@ class AppGlass {
 
   static const double blurSigma = 16.0;
 
-  static Color get panelBackground =>
+  /// The mockup's `.capture-row` blurs 4px more than every other glass
+  /// surface (`calc(var(--glass-blur) + 4px)`) - everything else uses
+  /// [blurSigma] alone.
+  static const double blurSigmaHeavy = blurSigma + 4;
+
+  /// Matches `saturate(130%)`, applied by every glass surface in the
+  /// mockup alongside its blur - without it the color behind the glass
+  /// reads flat/desaturated instead of vivid.
+  static const double saturation = 1.3;
+
+  /// `.capture-row` saturates more than the rest (`saturate(150%)`).
+  static const double saturationHeavy = 1.5;
+
+  /// Luminance-preserving saturation boost, composed after the blur -
+  /// mirrors the CSS filter order `blur(...) saturate(...)` (blur first,
+  /// then saturate the blurred result).
+  static ImageFilter filter({double sigma = blurSigma, double saturationBoost = saturation}) =>
+      ImageFilter.compose(
+        outer: ColorFilter.matrix(_saturationMatrix(saturationBoost)),
+        inner: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+      );
+
+  static List<double> _saturationMatrix(double s) {
+    const lumR = 0.2126, lumG = 0.7152, lumB = 0.0722;
+    final sr = (1 - s) * lumR, sg = (1 - s) * lumG, sb = (1 - s) * lumB;
+    return [
+      sr + s, sg, sb, 0, 0,
+      sr, sg + s, sb, 0, 0,
+      sr, sg, sb + s, 0, 0,
+      0, 0, 0, 1, 0,
+    ];
+  }
+
+  /// The mockup's `var(--glass-a)` (.62) - the fill used by most glass
+  /// surfaces (sidebar, cards, list-card, checklist, tag tiles).
+  static Color get panelBackground => _panelBackground(0.62);
+
+  /// The mockup's heavier `calc(var(--glass-a) + .1)` (.72), used only by
+  /// the capture-row-style input.
+  static Color get panelBackgroundHeavy => _panelBackground(0.72);
+
+  static Color _panelBackground(double alpha) =>
       (AppColors.isDark ? AppColors.ink700 : Colors.white).withValues(
-        alpha: 0.72,
+        alpha: alpha,
       );
 
   static Color get panelBorder =>
@@ -145,16 +186,22 @@ class AppGlass {
 /// redesign. Pass [borderRadius] matching the shape you need (a pill-ish
 /// card vs. a full-height sidebar edge) and put the real content as
 /// [child]; this widget only supplies the backdrop blur, fill, and border.
+///
+/// [heavy] matches the mockup's `.capture-row` (stronger blur, saturation,
+/// and fill than every other glass surface) - leave it false for
+/// everything else.
 class GlassPanel extends StatelessWidget {
   final Widget child;
   final BorderRadius borderRadius;
   final Border? border;
+  final bool heavy;
 
   const GlassPanel({
     super.key,
     required this.child,
     this.borderRadius = const BorderRadius.all(Radius.circular(AppRadius.lg)),
     this.border,
+    this.heavy = false,
   });
 
   @override
@@ -162,13 +209,15 @@ class GlassPanel extends StatelessWidget {
     return ClipRRect(
       borderRadius: borderRadius,
       child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: AppGlass.blurSigma,
-          sigmaY: AppGlass.blurSigma,
-        ),
+        filter: heavy
+            ? AppGlass.filter(
+                sigma: AppGlass.blurSigmaHeavy,
+                saturationBoost: AppGlass.saturationHeavy,
+              )
+            : AppGlass.filter(),
         child: Container(
           decoration: BoxDecoration(
-            color: AppGlass.panelBackground,
+            color: heavy ? AppGlass.panelBackgroundHeavy : AppGlass.panelBackground,
             borderRadius: borderRadius,
             border: border ?? Border.all(color: AppGlass.panelBorder),
           ),
