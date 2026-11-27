@@ -156,7 +156,7 @@ class _HeaderRow extends StatelessWidget {
                   Flexible(
                     child: Text(
                       module.title,
-                      style: AppTextStyles.header.copyWith(fontSize: 32),
+                      style: AppTextStyles.header,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),

@@ -25,7 +25,7 @@ class TagsScreen extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text("Tags", style: AppTextStyles.header.copyWith(fontSize: 32)),
+                Text("Tags", style: AppTextStyles.header),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
                   "Every tag used across your notes — tap one to see those notes.",

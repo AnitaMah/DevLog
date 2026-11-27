@@ -9,6 +9,7 @@ import 'package:dev_log/helpers/quick_capture.dart';
 import 'package:dev_log/models/activity_item.dart';
 import 'package:dev_log/models/module.dart';
 import 'package:dev_log/models/note.dart';
+import 'package:dev_log/models/user_model.dart';
 import 'package:dev_log/screens/module_details_screen.dart';
 import 'package:dev_log/screens/note_editor_screen.dart';
 import 'package:dev_log/screens/tagged_notes_screen.dart';
@@ -82,7 +83,17 @@ class _HomeContentState extends State<HomeContent> {
                         ),
                       ),
                       const SizedBox(height: AppSpacing.sm),
-                      Text("Welcome back, Anita", style: AppTextStyles.header),
+                      ValueListenableBuilder(
+                        valueListenable:
+                            Hive.box<UserModel>('userBox').listenable(),
+                        builder: (context, Box<UserModel> box, _) {
+                          final name = box.isNotEmpty ? box.getAt(0)!.name : 'User';
+                          return Text(
+                            'Welcome back, $name',
+                            style: AppTextStyles.header,
+                          );
+                        },
+                      ),
                       const SizedBox(height: AppSpacing.xs),
                       Text(
                         '"Knowledge is organized experience."',
@@ -97,14 +108,15 @@ class _HomeContentState extends State<HomeContent> {
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.accent,
                     foregroundColor: AppColors.accentOnColor,
-                    minimumSize: const Size(0, 48),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.xl,
-                    ),
+                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 15),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(AppRadius.button),
                     ),
-                    textStyle: const TextStyle(fontWeight: FontWeight.w600),
+                    textStyle: const TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   icon: const Icon(Icons.add, size: 16),
                   label: const Text("New note"),

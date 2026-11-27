@@ -355,8 +355,8 @@ class _SidebarFooterRow extends StatelessWidget {
                   child: Row(
                     children: [
                       CircleAvatar(
-                        radius: 16,
-                        backgroundColor: AppColors.cardBackground,
+                        radius: 13,
+                        backgroundColor: AppColors.violetBg,
                         backgroundImage: fileExists ? FileImage(file) : null,
                         child: !fileExists
                             ? Text(
@@ -364,9 +364,9 @@ class _SidebarFooterRow extends StatelessWidget {
                                     ? user.name[0].toUpperCase()
                                     : "?",
                                 style: TextStyle(
-                                  color: AppColors.textPrimary,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.violet,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               )
                             : null,

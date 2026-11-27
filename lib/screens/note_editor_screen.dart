@@ -601,7 +601,12 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
                 controller: _titleController,
                 undoController: _disabledFieldUndo,
                 autofocus: !_isEditing,
-                style: AppTextStyles.header,
+                // The mockup's `.title-input` (26px/700/-0.01em) - distinct
+                // from the page h1 ([AppTextStyles.header], 30px).
+                style: AppTextStyles.header.copyWith(
+                  fontSize: 26,
+                  letterSpacing: -0.26,
+                ),
                 decoration: InputDecoration(
                   hintText: "Note title",
                   hintStyle: TextStyle(color: AppColors.textDisabled),

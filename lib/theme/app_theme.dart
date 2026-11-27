@@ -389,7 +389,7 @@ class AppSpacing {
 class AppRadius {
   static const double sm = 8.0;
   static const double md = 10.0;
-  static const double button = 12.0;
+  static const double button = 9.0;
   static const double input = 14.0;
   static const double lg = 16.0;
 
@@ -415,20 +415,23 @@ class AppButtonSize {
 /// getters rather than compile-time constants, and update whenever the
 /// color mode changes.
 ///
-/// Font families follow the Terminal Dark reference: Space Grotesk for
-/// headings ([header], [title], [sectionTitle]), Inter for everything
-/// else (the default), JetBrains Mono for metadata/code-like text
-/// ([mono]) - timestamps, note counts, the "DL" logo mark, kbd hints.
+/// Font families follow the Terminal Dark reference: Inter everywhere
+/// (headings included - the reference's `--font-sans` stack never
+/// specifies a separate display face), JetBrains Mono for metadata/
+/// code-like text ([mono]) - timestamps, note counts, the "DL" logo
+/// mark, kbd hints.
 class AppTextStyles {
-  static TextStyle get header => GoogleFonts.spaceGrotesk(
+  /// Matches the reference's `h1` (30px, -0.015em tracking, 1.15
+  /// line-height, browser-default bold).
+  static TextStyle get header => GoogleFonts.inter(
     color: AppColors.textPrimary,
-    fontSize: 44,
-    fontWeight: FontWeight.w600,
-    letterSpacing: -0.9,
-    height: 1.1,
+    fontSize: 30,
+    fontWeight: FontWeight.w700,
+    letterSpacing: -0.45,
+    height: 1.15,
   );
 
-  static TextStyle get title => GoogleFonts.spaceGrotesk(
+  static TextStyle get title => GoogleFonts.inter(
     color: AppColors.textPrimary,
     fontSize: 20,
     fontWeight: FontWeight.w600,
@@ -436,7 +439,7 @@ class AppTextStyles {
 
   /// Smaller section heading used for card headers (Recent notes, Popular
   /// tags) - the reference uses 18px there vs. 20px for page sections.
-  static TextStyle get sectionTitle => GoogleFonts.spaceGrotesk(
+  static TextStyle get sectionTitle => GoogleFonts.inter(
     color: AppColors.textPrimary,
     fontSize: 18,
     fontWeight: FontWeight.w600,
