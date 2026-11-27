@@ -236,27 +236,29 @@ class _ModulesSection extends StatelessWidget {
               children: [Text("Your modules", style: AppTextStyles.title)],
             ),
             const SizedBox(height: AppSpacing.md),
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              // Mirrors the mockup's CSS `repeat(auto-fill, minmax(220px, 1fr))` -
-              // columns are at least ~220px, however many fit the width.
-              // Aspect ratio matches the mockup's actual card content height
-              // (icon + title + meta line, ~125-135px) at that width - the
-              // mockup never sets a card height/aspect ratio explicitly, it
-              // just sizes to content, which comes out much wider/shorter
-              // than square.
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 260,
-                childAspectRatio: 1.95,
-                crossAxisSpacing: 16,
-                mainAxisSpacing: 16,
+            GlassSurfaceGroup(
+              child: GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                // Mirrors the mockup's CSS `repeat(auto-fill, minmax(220px, 1fr))` -
+                // columns are at least ~220px, however many fit the width.
+                // Aspect ratio matches the mockup's actual card content height
+                // (icon + title + meta line, ~125-135px) at that width - the
+                // mockup never sets a card height/aspect ratio explicitly, it
+                // just sizes to content, which comes out much wider/shorter
+                // than square.
+                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 260,
+                  childAspectRatio: 1.95,
+                  crossAxisSpacing: 16,
+                  mainAxisSpacing: 16,
+                ),
+                itemCount: modules.length + 1,
+                itemBuilder: (context, index) {
+                  if (index == modules.length) return const _AddModuleTile();
+                  return _ModuleCard(module: modules[index]);
+                },
               ),
-              itemCount: modules.length + 1,
-              itemBuilder: (context, index) {
-                if (index == modules.length) return const _AddModuleTile();
-                return _ModuleCard(module: modules[index]);
-              },
             ),
           ],
         );
@@ -272,7 +274,7 @@ class _ModuleCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (bg, fg) = AppColors.moduleColorFor(module.title);
-    return GlassPanel(
+    return GlassCardFill(
       child: InkWell(
         onTap: () {
           module.updateLastOpenedAt();

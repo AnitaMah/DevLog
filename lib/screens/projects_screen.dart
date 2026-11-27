@@ -85,17 +85,19 @@ class ProjectsScreen extends StatelessWidget {
                     ),
                   )
                 else
-                  GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      childAspectRatio: 2.6,
-                      crossAxisSpacing: 16,
-                      mainAxisSpacing: 16,
+                  GlassSurfaceGroup(
+                    child: GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        childAspectRatio: 2.6,
+                        crossAxisSpacing: 16,
+                        mainAxisSpacing: 16,
+                      ),
+                      itemCount: projects.length,
+                      itemBuilder: (context, index) => ProjectHeroCard(module: projects[index]),
                     ),
-                    itemCount: projects.length,
-                    itemBuilder: (context, index) => ProjectHeroCard(module: projects[index]),
                   ),
               ],
             ),

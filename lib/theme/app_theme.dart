@@ -228,6 +228,74 @@ class GlassPanel extends StatelessWidget {
   }
 }
 
+/// A shared backdrop blur for a whole GROUP of glass cards (a grid) - use
+/// with [GlassCardFill] on each card instead of [GlassPanel]. [GlassPanel]
+/// runs its own `BackdropFilter` per card, so a moving highlight passing
+/// under several adjacent cards blurs each card's slice independently,
+/// leaving a visible seam at every card's edge; wrapping the whole grid in
+/// ONE blur here makes it blur continuously across every card, the same
+/// way a single large surface (like the sidebar) already does.
+class GlassSurfaceGroup extends StatelessWidget {
+  final Widget child;
+  final bool heavy;
+  const GlassSurfaceGroup({super.key, required this.child, this.heavy = false});
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: ClipRect(
+            child: BackdropFilter(
+              filter: heavy
+                  ? AppGlass.filter(
+                      sigma: AppGlass.blurSigmaHeavy,
+                      saturationBoost: AppGlass.saturationHeavy,
+                    )
+                  : AppGlass.filter(),
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+        child,
+      ],
+    );
+  }
+}
+
+/// One card's fill/border inside a [GlassSurfaceGroup] - the same look as
+/// [GlassPanel] but without its own blur, since the group above already
+/// supplies one shared blur for every card at once.
+class GlassCardFill extends StatelessWidget {
+  final Widget child;
+  final BorderRadius borderRadius;
+  final Border? border;
+  final bool heavy;
+
+  const GlassCardFill({
+    super.key,
+    required this.child,
+    this.borderRadius = const BorderRadius.all(Radius.circular(AppRadius.lg)),
+    this.border,
+    this.heavy = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: Container(
+        decoration: BoxDecoration(
+          color: heavy ? AppGlass.panelBackgroundHeavy : AppGlass.panelBackground,
+          borderRadius: borderRadius,
+          border: border ?? Border.all(color: AppGlass.panelBorder),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
 /// Diagonal light sweep across [child] on hover - the mockup's
 /// `.liquid-sheen` effect, used on primary/interactive controls (buttons,
 /// the sidebar search field). Purely decorative: the sweep band fades in

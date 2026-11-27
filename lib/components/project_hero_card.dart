@@ -22,7 +22,7 @@ class ProjectHeroCard extends StatelessWidget {
     final (bg, fg) = AppColors.moduleColorFor(module.title);
     final deadline = module.deadline;
 
-    return GlassPanel(
+    return GlassCardFill(
       child: InkWell(
         onTap: () {
           module.updateLastOpenedAt();
