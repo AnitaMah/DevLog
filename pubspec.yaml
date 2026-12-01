@@ -20,6 +20,7 @@ dependencies:
   html: ^0.15.7
   syncfusion_flutter_pdf: ^35.2.12
   google_fonts: ^9.0.0
+  flutter_svg: ^2.5.1
 
 dev_dependencies:
   flutter_test:
@@ -31,6 +32,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/icons/
 
 # Windows packaging (MSIX installer). Build with:
 #   flutter pub get

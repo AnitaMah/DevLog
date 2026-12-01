@@ -1,12 +1,20 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:dev_log/components/app_icon_button.dart';
+import 'package:dev_log/components/svg_icon.dart';
 import 'package:dev_log/database/database_helper.dart';
+import 'package:dev_log/helpers/attachment_storage.dart';
+import 'package:dev_log/helpers/attachment_validation.dart';
+import 'package:dev_log/helpers/id_generator.dart';
+import 'package:dev_log/helpers/picked_file_validation.dart' show PickedFileRejected;
 import 'package:dev_log/layout/spatial_shell.dart';
 import 'package:dev_log/models/note.dart';
+import 'package:dev_log/models/note_attachment.dart';
 import 'package:dev_log/theme/app_theme.dart';
 
 /// A point-in-time snapshot of the editor's title/content/tags, used by the
@@ -382,6 +390,54 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
     _popWhenClean();
   }
 
+  /// Opens the OS file picker and copies each accepted result into app
+  /// storage. A brand-new, never-saved note has nowhere to scope attachment
+  /// storage under yet, so this forces an early [_persist] first - after
+  /// that, autosave/save just keep updating the same record as usual.
+  Future<void> _pickAttachment() async {
+    final result = await FilePicker.platform.pickFiles(allowMultiple: true);
+    if (result == null || !mounted) return;
+
+    if (_note == null) {
+      final title = _titleController.text.trim().isEmpty ? 'Untitled note' : _titleController.text.trim();
+      await _persist(title: title, content: _contentController.text);
+      if (!mounted) return;
+      setState(() => _initialTitle = title);
+    }
+
+    final rejected = <String>[];
+    for (final picked in result.files) {
+      try {
+        final file = validatePickedAttachment(picked);
+        final storedPath = await storeAttachment(file, _note!.id);
+        await DatabaseHelper.addAttachment(
+          _note!,
+          NoteAttachment(
+            id: generateId(),
+            fileName: picked.name,
+            storedPath: storedPath,
+            sizeBytes: picked.size,
+            extension: picked.extension ?? '',
+          ),
+        );
+      } on PickedFileRejected catch (e) {
+        rejected.add(e.toString());
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {});
+    if (rejected.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(rejected.join('\n'))));
+    }
+  }
+
+  Future<void> _removeAttachment(String attachmentId) async {
+    if (_note == null) return;
+    await DatabaseHelper.removeAttachment(_note!, attachmentId);
+    if (mounted) setState(() {});
+  }
+
   Future<void> _delete() async {
     _autosaveTimer?.cancel();
     final confirmed = await showDialog<bool>(
@@ -559,7 +615,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
       ),
       child: Row(
         children: [
-          const Icon(Icons.warning_amber_rounded, size: 18, color: AppColors.amber),
+          SvgIcon('warning', size: 18, color: AppColors.amber),
           const SizedBox(width: AppSpacing.sm),
           const Expanded(
             child: Text(
@@ -633,6 +689,10 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
               ),
               const SizedBox(height: AppSpacing.md),
               Divider(color: AppColors.divider),
+              const SizedBox(height: AppSpacing.md),
+              _buildAttachSection(),
+              const SizedBox(height: AppSpacing.md),
+              Divider(color: AppColors.divider),
               const SizedBox(height: AppSpacing.sm),
               _buildFooterRow(),
             ],
@@ -645,17 +705,24 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   Widget _buildToolbarRow() {
     return Row(
       children: [
-        AppIconButton(icon: Icons.undo, onPressed: _canUndo ? _undo : null),
-        AppIconButton(icon: Icons.redo, onPressed: _canRedo ? _redo : null),
+        AppIconButton(icon: 'undo', onPressed: _canUndo ? _undo : null),
+        AppIconButton(icon: 'redo', onPressed: _canRedo ? _redo : null),
         Container(
           width: 1,
           height: 18,
           margin: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
           color: AppColors.divider,
         ),
-        AppIconButton(icon: Icons.format_bold, onPressed: () => _wrapSelection('**')),
-        AppIconButton(icon: Icons.format_italic, onPressed: () => _wrapSelection('*')),
-        AppIconButton(icon: Icons.code, onPressed: () => _wrapSelection('`')),
+        AppIconButton(icon: 'bold', onPressed: () => _wrapSelection('**')),
+        AppIconButton(icon: 'italic', onPressed: () => _wrapSelection('*')),
+        AppIconButton(icon: 'code', onPressed: () => _wrapSelection('`')),
+        Container(
+          width: 1,
+          height: 18,
+          margin: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+          color: AppColors.divider,
+        ),
+        AppIconButton(icon: 'attach', onPressed: _pickAttachment),
         const Spacer(),
         if (_lastSavedAt != null) ...[
           Container(width: 6, height: 6, decoration: const BoxDecoration(color: AppColors.accent, shape: BoxShape.circle)),
@@ -663,9 +730,9 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
           Text('saved at ${_formatTime(_lastSavedAt!)}', style: AppTextStyles.smallText),
           const SizedBox(width: AppSpacing.md),
         ],
-        if (_isEditing) AppIconButton(icon: Icons.delete_outline, onPressed: _delete),
+        if (_isEditing) AppIconButton(icon: 'trash', onPressed: _delete),
         const SizedBox(width: AppSpacing.xs),
-        AppIconButton(icon: Icons.check, color: AppColors.accent, onPressed: _save),
+        AppIconButton(icon: 'check', color: AppColors.accent, onPressed: _save),
       ],
     );
   }
@@ -678,6 +745,126 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         const SizedBox(width: AppSpacing.lg),
         _buildModuleSelect(),
       ],
+    );
+  }
+
+  Widget _buildAttachSection() {
+    final attachments = _note?.attachments ?? const <NoteAttachment>[];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text('ATTACHMENTS',
+                style: AppTextStyles.smallText.copyWith(fontWeight: FontWeight.w600, letterSpacing: 0.3)),
+            if (attachments.isNotEmpty) ...[
+              const SizedBox(width: AppSpacing.sm),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                decoration: BoxDecoration(
+                  color: AppColors.accent.withValues(alpha: 0.12),
+                  border: Border.all(color: AppColors.accent.withValues(alpha: 0.3)),
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                ),
+                child: Text('${attachments.length}',
+                    style: AppTextStyles.mono.copyWith(color: AppColors.accent, fontSize: 11)),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          onTap: _pickAttachment,
+          child: Container(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(color: AppColors.cardBorder, width: 1.5),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                SvgIcon('upload-cloud', size: 18, color: AppColors.accent),
+                const SizedBox(width: AppSpacing.sm),
+                Flexible(
+                  child: Text('Drag files here or click to browse',
+                      style: AppTextStyles.body, overflow: TextOverflow.ellipsis),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Text('images, pdf, docx, txt · up to 25 MB', style: AppTextStyles.mono),
+              ],
+            ),
+          ),
+        ),
+        if (attachments.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: [for (final a in attachments) _buildAttachmentChip(a)],
+          ),
+        ],
+      ],
+    );
+  }
+
+  static const _imageExtensions = {'jpg', 'jpeg', 'png', 'heic', 'heif', 'webp'};
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  Widget _buildAttachmentChip(NoteAttachment attachment) {
+    final isImage = _imageExtensions.contains(attachment.extension.toLowerCase());
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 220),
+      padding: const EdgeInsets.all(7),
+      decoration: BoxDecoration(
+        color: AppColors.cardBackground,
+        border: Border.all(color: AppColors.cardBorder),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: AppColors.divider, borderRadius: BorderRadius.circular(6)),
+            child: isImage
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: Image.file(File(attachment.storedPath), width: 30, height: 30, fit: BoxFit.cover),
+                  )
+                : SvgIcon('file-pdf', size: 16, color: AppColors.textSecondary),
+          ),
+          const SizedBox(width: 9),
+          Flexible(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  attachment.fileName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: AppColors.textPrimary, fontSize: 12, fontWeight: FontWeight.w500),
+                ),
+                Text(_formatBytes(attachment.sizeBytes), style: AppTextStyles.mono.copyWith(fontSize: 10.5)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 4),
+          InkWell(
+            onTap: () => _removeAttachment(attachment.id),
+            borderRadius: BorderRadius.circular(5),
+            child: SvgIcon('close', size: 12, color: AppColors.textDisabled),
+          ),
+        ],
+      ),
     );
   }
 
@@ -697,7 +884,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
           hint: Text('Module', style: AppTextStyles.smallText),
           style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
           dropdownColor: AppColors.cardBackground,
-          icon: Icon(Icons.expand_more, size: 16, color: AppColors.textDisabled),
+          icon: SvgIcon('chevron-down', size: 16, color: AppColors.textDisabled),
           items: [
             for (final module in modules) DropdownMenuItem(value: module.id, child: Text(module.title)),
           ],
@@ -720,7 +907,7 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             label: Text(tag, style: TextStyle(color: AppColors.tagColorFor(tag), fontSize: 12)),
             backgroundColor: AppColors.tagColorFor(tag).withValues(alpha: 0.15),
             side: BorderSide(color: AppColors.tagColorFor(tag).withValues(alpha: 0.4)),
-            deleteIcon: Icon(Icons.close, size: 14, color: AppColors.tagColorFor(tag)),
+            deleteIcon: SvgIcon('close', size: 14, color: AppColors.tagColorFor(tag)),
             onDeleted: () => _removeTag(tag),
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),

@@ -1,5 +1,7 @@
 import 'package:hive/hive.dart';
 
+import 'note_attachment.dart';
+
 part 'note.g.dart';
 
 /// A single note that belongs to a [Module] (via [moduleId]).
@@ -32,6 +34,9 @@ class Note extends HiveObject {
   @HiveField(7)
   String? aiSource;
 
+  @HiveField(8)
+  final List<NoteAttachment> attachments;
+
   Note({
     required this.id,
     required this.moduleId,
@@ -41,9 +46,11 @@ class Note extends HiveObject {
     DateTime? updatedAt,
     List<String>? tags,
     this.aiSource,
+    List<NoteAttachment>? attachments,
   })  : createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now(),
-        tags = tags ?? [];
+        tags = tags ?? [],
+        attachments = attachments ?? [];
 
   Future<void> update({
     String? title,

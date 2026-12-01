@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'svg_icon.dart';
 import '../theme/app_theme.dart';
 
 /// A glass-surfaced search field, matching the Home quick-capture bar's
@@ -54,11 +55,11 @@ class _SearchBarWidgetState extends State<SearchBarWidget> {
               hintStyle: TextStyle(color: AppColors.textDisabled, fontSize: 14),
               border: InputBorder.none,
               contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-              prefixIcon: Icon(Icons.search, size: 16, color: AppColors.textDisabled),
+              prefixIcon: SvgIcon('search', size: 16, color: AppColors.textDisabled),
               suffixIcon: _controller.text.isEmpty
                   ? null
                   : IconButton(
-                      icon: Icon(Icons.close, size: 14, color: AppColors.textDisabled),
+                      icon: SvgIcon('close', size: 14, color: AppColors.textDisabled),
                       onPressed: _clear,
                     ),
             ),

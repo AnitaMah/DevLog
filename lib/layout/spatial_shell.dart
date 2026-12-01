@@ -1,17 +1,19 @@
 import 'dart:ui' as ui show Gradient;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
 import 'package:dev_log/theme/app_theme.dart';
 
-/// The "mixed reality" frame around the whole app from the 2026-11-25
-/// Variant A mockup: a floating window (chrome bar + gesture legend) that
-/// appears to sit in a physical room, rather than filling the screen.
+/// The room backdrop the app's glass surfaces sit on, from the 2026-11-25
+/// Variant A mockup.
 ///
-/// [child] is the app's normal content (sidebar + body) - this only adds
-/// the chrome above it and the gesture bar below it, inside one floating,
-/// rounded, shadowed panel over [RoomPassthrough].
+/// The mockup framed the app as a floating "spatial window" (chrome bar
+/// with traffic-light dots, a gesture legend, a grab bar) inset inside a
+/// room - a window drawn inside the real window. That reads as redundant
+/// on desktop now that the OS window itself is rounded, so only the parts
+/// the design actually needs are left: [RoomPassthrough] and the
+/// cursor-following [_LiquidLight], which the glass panels blur against.
+/// [child] fills the window directly.
 class SpatialShell extends StatefulWidget {
   final Widget child;
   const SpatialShell({super.key, required this.child});
@@ -31,70 +33,33 @@ class _SpatialShellState extends State<SpatialShell> {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        const Positioned.fill(child: RoomPassthrough()),
-        Padding(
-          padding: const EdgeInsets.all(10),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1480),
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(26),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.08),
-                  ),
-                  boxShadow: AppColors.isDark
-                      ? [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.6),
-                            blurRadius: 100,
-                            offset: const Offset(0, 50),
-                          ),
-                        ]
-                      : null,
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(26),
-                  // No opaque fill of its own - [RoomPassthrough] shows
-                  // straight through everywhere the app doesn't cover with
-                  // its own (glass) surfaces, same as the mockup's
-                  // `.app`/`.content` having no background of their own.
-                  // (RoomPassthrough itself falls back to a flat
-                  // AppColors.background in light mode.)
-                  child: MouseRegion(
-                    onHover: (e) => _cursor.value = e.localPosition,
-                    onExit: (_) => _cursor.value = null,
-                    child: Stack(
-                      children: [
-                        // The mockup's `.liquid-light` - a soft white glow
-                        // that follows the cursor, sitting BEHIND the chrome
-                        // and content so the glass panels' own blur picks it
-                        // up (same z-order as `.liquid-light`'s z-index:0 vs.
-                        // `.window-chrome`/`.app`'s z-index:1).
-                        ValueListenableBuilder<Offset?>(
-                          valueListenable: _cursor,
-                          builder: (context, cursor, _) =>
-                              _LiquidLight(cursor: cursor),
-                        ),
-                        Column(
-                          children: [
-                            const _WindowChrome(),
-                            Expanded(child: widget.child),
-                            const _GestureBar(),
-                            const _WindowGrabBar(),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
+    return MouseRegion(
+      onHover: (e) => _cursor.value = e.localPosition,
+      onExit: (_) => _cursor.value = null,
+      // Expand, so the stack fills the window rather than sizing itself to
+      // its children - [_LiquidLight] collapses to zero before the cursor
+      // has moved, which would otherwise shrink the whole stack (and the
+      // app inside it) to nothing.
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // No opaque fill above this - the app's own (glass) surfaces let
+          // the room show through wherever they don't cover, same as the
+          // mockup's `.app`/`.content` having no background of their own.
+          // (RoomPassthrough itself falls back to a flat
+          // AppColors.background in light mode.)
+          const RoomPassthrough(),
+          // The mockup's `.liquid-light` - a soft white glow that follows
+          // the cursor, sitting BEHIND the content so the glass panels'
+          // own blur picks it up (`.liquid-light`'s z-index:0 vs.
+          // `.app`'s z-index:1).
+          ValueListenableBuilder<Offset?>(
+            valueListenable: _cursor,
+            builder: (context, cursor, _) => _LiquidLight(cursor: cursor),
           ),
-        ),
-      ],
+          widget.child,
+        ],
+      ),
     );
   }
 }
@@ -213,142 +178,4 @@ class _RoomGlowPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RoomGlowPainter oldDelegate) => false;
-}
-
-class _WindowChrome extends StatelessWidget {
-  const _WindowChrome();
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: AppGlass.blurSigma,
-          sigmaY: AppGlass.blurSigma,
-        ),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          decoration: BoxDecoration(
-            color: AppColors.ink950.withValues(alpha: 0.75),
-            border: Border(bottom: BorderSide(color: AppColors.lineSoft)),
-          ),
-          child: Row(
-            children: [
-              _dot(),
-              const SizedBox(width: 6),
-              _dot(),
-              const SizedBox(width: 6),
-              _dot(),
-              const SizedBox(width: 10),
-              Text(
-                'DevLog — spatial window',
-                style: AppTextStyles.mono.copyWith(
-                  fontSize: 11.5,
-                  color: AppColors.textDisabled,
-                ),
-              ),
-              const Spacer(),
-              const AnchorBadge(label: 'Pinned in room'),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _dot() => Container(
-    width: 9,
-    height: 9,
-    decoration: BoxDecoration(
-      shape: BoxShape.circle,
-      color: AppColors.ink700,
-      border: Border.all(color: AppColors.lineSoft),
-    ),
-  );
-}
-
-class _GestureBar extends StatelessWidget {
-  const _GestureBar();
-
-  static const _items = [
-    ('👁', 'Gaze', 'focus'),
-    ('🤏', 'Pinch', 'select'),
-    ('🎙', '"New note"', 'voice'),
-    ('↻', 'Wrist rotate', 'zoom (Neural Band)'),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: AppGlass.blurSigma,
-          sigmaY: AppGlass.blurSigma,
-        ),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 5),
-          decoration: BoxDecoration(
-            color: AppColors.ink950.withValues(alpha: 0.7),
-            border: Border(top: BorderSide(color: AppColors.lineSoft)),
-          ),
-          child: Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 18,
-            runSpacing: 4,
-            children: [
-              for (final (emoji, label, rest) in _items)
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(text: '$emoji '),
-                      TextSpan(
-                        text: label,
-                        style: TextStyle(
-                          color: AppColors.textSecondary,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      TextSpan(text: ' — $rest'),
-                    ],
-                  ),
-                  style: AppTextStyles.mono.copyWith(fontSize: 11),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _WindowGrabBar extends StatelessWidget {
-  const _WindowGrabBar();
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: AppGlass.blurSigma,
-          sigmaY: AppGlass.blurSigma,
-        ),
-        child: Container(
-          height: 10,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: AppColors.ink950.withValues(alpha: 0.75),
-            border: Border(top: BorderSide(color: AppColors.lineSoft)),
-          ),
-          child: Container(
-            width: 64,
-            height: 4,
-            decoration: BoxDecoration(
-              color: AppColors.divider,
-              borderRadius: BorderRadius.circular(999),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }

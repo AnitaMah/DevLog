@@ -125,7 +125,8 @@ class _NotesScreenState extends State<NotesScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '${visibleNotes.length} notes in ${moduleBox.values.length} modules',
+                      '${visibleNotes.length} ${visibleNotes.length == 1 ? 'note' : 'notes'}'
+                      ' in ${moduleBox.values.length} ${moduleBox.values.length == 1 ? 'module' : 'modules'}',
                       style: AppTextStyles.cardSubtitle.copyWith(fontStyle: FontStyle.italic),
                     ),
                     const SizedBox(height: AppSpacing.sm),

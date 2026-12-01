@@ -43,4 +43,33 @@ void main() {
 
     expect(() => extractTextFromHtml(html.toString()), returnsNormally);
   });
+
+  test('extractTextFromHtml drops known chat-export UI chrome', () {
+    const html = '''
+      <body>
+        <bard-sidenav>Past chat 1Past chat 2</bard-sidenav>
+        <div class="gb_gd"><div class="gb_5">Jane Doe jane@example.com</div></div>
+        <div class="hide-on-print">Thumbs up</div>
+        <div role="tooltip">Copy</div>
+        <div id="cdk-describedby-message-ng-1-1">Copy response</div>
+        <div class="cdk-visually-hidden">Good response</div>
+        <p>Actual message text</p>
+      </body>
+    ''';
+
+    expect(extractTextFromHtml(html), 'Actual message text');
+  });
+
+  test('extractTextFromHtml keeps content that sits beside - not inside - skipped chrome', () {
+    const html = '''
+      <body>
+        <side-navigation-v2>
+          <bard-sidenav>Past chat 1</bard-sidenav>
+          <bard-sidenav-content><p>Real reply</p></bard-sidenav-content>
+        </side-navigation-v2>
+      </body>
+    ''';
+
+    expect(extractTextFromHtml(html), 'Real reply');
+  });
 }

@@ -80,14 +80,14 @@ class ModuleTile extends StatelessWidget {
                 ),
               ),
               AppIconButton(
-                icon: Icons.edit_outlined,
+                icon: 'pen',
                 onPressed: () => showDialog(
                   context: context,
                   builder: (c) => ModuleInputDialog(module: module, isEditing: true),
                 ),
               ),
               AppIconButton(
-                icon: Icons.close,
+                icon: 'close',
                 onPressed: () => confirmAndDeleteModule(context, module),
               ),
             ],

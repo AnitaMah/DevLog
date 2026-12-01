@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:dev_log/database/database_helper.dart';
 import 'package:dev_log/theme/app_theme.dart';
 import 'package:dev_log/components/edit_profile_screen.dart';
+import 'package:dev_log/components/svg_icon.dart';
 import 'package:dev_log/helpers/folder_import.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -195,7 +196,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           _SectionHeader("Appearance"),
           _SettingsTile(
-            icon: AppColors.isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
+            icon: AppColors.isDark ? 'moon' : 'sun',
             title: "Dark mode",
             trailing: Switch(
               value: AppColors.isDark,
@@ -211,9 +212,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: AppSpacing.xl),
           _SectionHeader("Account"),
           _SettingsTile(
-            icon: Icons.person_outline,
+            icon: 'user-round',
             title: "Edit profile",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (context) => const EditProfileScreen()),
@@ -222,50 +223,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: AppSpacing.xl),
           _SectionHeader("Data"),
           _SettingsTile(
-            icon: Icons.folder_open_outlined,
+            icon: 'folder-open',
             title: "Import code folder",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: () => importCodeFolder(context),
           ),
           _SettingsTile(
-            icon: Icons.note_add_outlined,
+            icon: 'file-plus',
             title: "Import files",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: () => importFiles(context),
           ),
           _SettingsTile(
-            icon: Icons.upload_outlined,
+            icon: 'upload-cloud',
             title: "Export data",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: _exportData,
           ),
           _SettingsTile(
-            icon: Icons.download_outlined,
+            icon: 'download',
             title: "Import data",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: _importData,
           ),
           _SettingsTile(
-            icon: Icons.backup_outlined,
+            icon: 'cloud-upload',
             title: "Backup",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: _createBackup,
           ),
           _SettingsTile(
-            icon: Icons.restore_outlined,
+            icon: 'history',
             title: "Restore",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: _restoreBackup,
           ),
           _SettingsTile(
-            icon: Icons.delete_outline,
+            icon: 'trash',
             title: "Clear all data",
             titleColor: Colors.red,
             onTap: _confirmClearAllData,
           ),
           const SizedBox(height: AppSpacing.xl),
           _SectionHeader("About"),
-          _SettingsTile(icon: Icons.info_outline, title: "DevLog — version 1.0.0"),
+          _SettingsTile(icon: 'info', title: "DevLog — version 1.0.0"),
         ],
       ),
     );
@@ -288,7 +289,7 @@ class _SectionHeader extends StatelessWidget {
 }
 
 class _SettingsTile extends StatelessWidget {
-  final IconData icon;
+  final String icon;
   final String title;
   final Color? titleColor;
   final Widget? trailing;
@@ -316,7 +317,7 @@ class _SettingsTile extends StatelessWidget {
           side: BorderSide(color: AppColors.cardBorder),
         ),
         child: ListTile(
-          leading: Icon(icon, color: titleColor ?? AppColors.textSecondary),
+          leading: SvgIcon(icon, color: titleColor ?? AppColors.textSecondary),
           title: Text(title, style: TextStyle(color: titleColor ?? AppColors.textPrimary)),
           trailing: trailing,
           onTap: onTap,

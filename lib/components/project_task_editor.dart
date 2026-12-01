@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:dev_log/components/svg_icon.dart';
 import 'package:dev_log/database/database_helper.dart';
 import 'package:dev_log/models/module.dart';
 import 'package:dev_log/models/project_task.dart';
@@ -118,7 +119,7 @@ class _ProjectTaskEditorState extends State<ProjectTaskEditor> {
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.xs),
               child: Row(
                 children: [
-                  Icon(Icons.add, size: 16, color: AppColors.textDisabled),
+                  SvgIcon('plus', size: 16, color: AppColors.textDisabled),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: TextField(
@@ -194,7 +195,7 @@ class _TaskRowState extends State<_TaskRow> {
           children: [
             ReorderableDragStartListener(
               index: widget.index,
-              child: Icon(Icons.drag_indicator, size: 16, color: AppColors.textDisabled),
+              child: SvgIcon('grip-vertical', size: 16, color: AppColors.textDisabled),
             ),
             const SizedBox(width: AppSpacing.sm),
             GestureDetector(
@@ -212,7 +213,7 @@ class _TaskRowState extends State<_TaskRow> {
                   borderRadius: BorderRadius.circular(5),
                 ),
                 child: widget.task.done
-                    ? Icon(Icons.check, size: 14, color: AppColors.accentOnColor)
+                    ? SvgIcon('check', size: 14, color: AppColors.accentOnColor)
                     : null,
               ),
             ),
@@ -244,7 +245,7 @@ class _TaskRowState extends State<_TaskRow> {
             if (_hovering)
               GestureDetector(
                 onTap: widget.onRemove,
-                child: Icon(Icons.close, size: 16, color: AppColors.textDisabled),
+                child: SvgIcon('close', size: 16, color: AppColors.textDisabled),
               ),
           ],
         ),

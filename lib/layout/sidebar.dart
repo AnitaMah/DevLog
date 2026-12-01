@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import 'package:dev_log/components/module_input_dialog.dart';
+import 'package:dev_log/components/svg_icon.dart';
 import 'package:dev_log/database/database_helper.dart';
+import 'package:dev_log/helpers/module_actions.dart';
 import 'package:dev_log/models/module.dart';
 import 'package:dev_log/models/user_model.dart';
 import 'package:dev_log/components/edit_profile_screen.dart';
@@ -12,10 +14,10 @@ import 'package:dev_log/screens/module_details_screen.dart';
 import 'package:dev_log/theme/app_theme.dart';
 
 const _navIcons = [
-  (Icons.home_outlined, Icons.home, "Home"),
-  (Icons.work_outline, Icons.work, "Projects"),
-  (Icons.description_outlined, Icons.description, "Notes"),
-  (Icons.label_outline, Icons.label, "Tags"),
+  ('house', "Home"),
+  ('panel', "Projects"),
+  ('file-pdf', "Notes"),
+  ('tag', "Tags"),
 ];
 
 /// Left sidebar matching the "Terminal Dark" design reference: logo, a
@@ -84,8 +86,8 @@ class Sidebar extends StatelessWidget {
               const SizedBox(height: AppSpacing.xl),
               for (var i = 0; i < _navIcons.length; i++)
                 _NavItem(
-                  icon: currentIndex == i ? _navIcons[i].$2 : _navIcons[i].$1,
-                  label: _navIcons[i].$3,
+                  icon: _navIcons[i].$1,
+                  label: _navIcons[i].$2,
                   selected: currentIndex == i,
                   onTap: () => onIndexSelected(i),
                 ),
@@ -105,6 +107,21 @@ class Sidebar extends StatelessWidget {
                     ),
                     InkWell(
                       borderRadius: BorderRadius.circular(AppRadius.sm),
+                      onTap: () => showImportMenu(context),
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          border: Border.all(color: AppColors.cardBorder),
+                          borderRadius: BorderRadius.circular(AppRadius.sm),
+                        ),
+                        child: SvgIcon('folder-input', size: 14, color: AppColors.textSecondary),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
                       onTap: () => showDialog(
                         context: context,
                         builder: (_) => const ModuleInputDialog(),
@@ -117,11 +134,7 @@ class Sidebar extends StatelessWidget {
                           border: Border.all(color: AppColors.cardBorder),
                           borderRadius: BorderRadius.circular(AppRadius.sm),
                         ),
-                        child: Icon(
-                          Icons.add,
-                          size: 14,
-                          color: AppColors.textSecondary,
-                        ),
+                        child: SvgIcon('plus', size: 14, color: AppColors.textSecondary),
                       ),
                     ),
                   ],
@@ -165,9 +178,7 @@ class Sidebar extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _NavItem(
-                      icon: currentIndex == 4
-                          ? Icons.settings
-                          : Icons.settings_outlined,
+                      icon: 'gear',
                       label: "Settings",
                       selected: currentIndex == 4,
                       onTap: () => onIndexSelected(4),
@@ -207,7 +218,7 @@ class _SearchButton extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(Icons.search, size: 16, color: AppColors.textDisabled),
+            SvgIcon('search', size: 16, color: AppColors.textDisabled),
             const SizedBox(width: AppSpacing.sm),
             Expanded(child: Text("Search notes", style: AppTextStyles.body)),
             Container(
@@ -229,7 +240,7 @@ class _SearchButton extends StatelessWidget {
 }
 
 class _NavItem extends StatelessWidget {
-  final IconData icon;
+  final String icon;
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -255,13 +266,7 @@ class _NavItem extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(
-              icon,
-              size: 18,
-              color: selected
-                  ? AppColors.accentMutedFg
-                  : AppColors.textSecondary,
-            ),
+            SvgIcon(icon, size: 18, color: selected ? AppColors.accentMutedFg : AppColors.textSecondary),
             const SizedBox(width: AppSpacing.md),
             Text(
               label,
@@ -388,9 +393,7 @@ class _SidebarFooterRow extends StatelessWidget {
                 ),
               ),
               AppIconButtonSquare(
-                icon: AppColors.isDark
-                    ? Icons.dark_mode_outlined
-                    : Icons.light_mode_outlined,
+                icon: AppColors.isDark ? 'moon' : 'sun',
                 onPressed: () {
                   AppColors.toggle();
                   DatabaseHelper.saveThemePreference(AppColors.isDark);

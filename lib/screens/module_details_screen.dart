@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:dev_log/components/svg_icon.dart';
 import 'package:dev_log/models/module.dart';
 import 'package:dev_log/models/note.dart';
 import 'package:dev_log/theme/app_theme.dart';
@@ -9,8 +10,6 @@ import 'package:dev_log/components/note_tile.dart';
 import 'package:dev_log/components/project_status_badge.dart';
 import 'package:dev_log/components/project_task_editor.dart';
 import 'package:dev_log/helpers/module_actions.dart';
-import 'package:dev_log/helpers/folder_import.dart';
-import 'package:dev_log/helpers/chat_import.dart';
 import 'package:dev_log/helpers/project_status.dart';
 import 'package:dev_log/layout/spatial_shell.dart';
 import 'package:dev_log/screens/note_editor_screen.dart';
@@ -183,12 +182,12 @@ class _HeaderRow extends StatelessWidget {
         ),
         const SizedBox(width: AppSpacing.lg),
         AppIconButtonSquare(
-          icon: Icons.drive_folder_upload_outlined,
-          onPressed: () => _showImportMenu(context, module),
+          icon: 'upload-cloud',
+          onPressed: () => showImportMenu(context, intoModule: module),
         ),
         const SizedBox(width: AppSpacing.sm),
         AppIconButtonSquare(
-          icon: Icons.create_new_folder_outlined,
+          icon: 'folder-plus',
           onPressed: () => showDialog(
             context: context,
             builder: (_) => ModuleInputDialog(parentId: module.id, isEditing: false),
@@ -196,7 +195,7 @@ class _HeaderRow extends StatelessWidget {
         ),
         const SizedBox(width: AppSpacing.sm),
         AppIconButtonSquare(
-          icon: Icons.edit_outlined,
+          icon: 'pen',
           onPressed: () => showDialog(
             context: context,
             builder: (_) => ModuleInputDialog(module: module, isEditing: true),
@@ -204,7 +203,7 @@ class _HeaderRow extends StatelessWidget {
         ),
         const SizedBox(width: AppSpacing.sm),
         AppIconButtonSquare(
-          icon: Icons.delete_outline,
+          icon: 'trash',
           onPressed: () async {
             final deleted = await confirmAndDeleteModule(context, module);
             if (deleted && context.mounted) Navigator.pop(context);
@@ -236,74 +235,11 @@ class _HeaderRow extends StatelessWidget {
               ),
               textStyle: const TextStyle(fontWeight: FontWeight.w600),
             ),
-            icon: const Icon(Icons.add, size: 16),
+            icon: SvgIcon('plus', size: 16),
             label: const Text("Add note"),
           ),
         ),
       ],
     );
   }
-}
-
-/// Bottom sheet offering the two ways to bring outside files into
-/// [module] directly - skipping the "which module?" step entirely, since
-/// we're already looking at the target module.
-void _showImportMenu(BuildContext context, Module module) {
-  showModalBottomSheet(
-    context: context,
-    backgroundColor: AppColors.sidebarBackground,
-    builder: (sheetContext) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            leading: Icon(Icons.folder_open_outlined, color: AppColors.textSecondary),
-            title: Text(
-              "Import folder",
-              style: TextStyle(color: AppColors.textPrimary),
-            ),
-            subtitle: Text(
-              "Add every file in a folder as notes in \"${module.title}\"",
-              style: TextStyle(color: AppColors.textDisabled),
-            ),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              importCodeFolder(context, intoModule: module);
-            },
-          ),
-          ListTile(
-            leading: Icon(Icons.note_add_outlined, color: AppColors.textSecondary),
-            title: Text(
-              "Import files",
-              style: TextStyle(color: AppColors.textPrimary),
-            ),
-            subtitle: Text(
-              "Pick one or more files to add to \"${module.title}\"",
-              style: TextStyle(color: AppColors.textDisabled),
-            ),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              importFiles(context, intoModule: module);
-            },
-          ),
-          ListTile(
-            leading: Icon(Icons.smart_toy_outlined, color: AppColors.textSecondary),
-            title: Text(
-              "Import AI chat",
-              style: TextStyle(color: AppColors.textPrimary),
-            ),
-            subtitle: Text(
-              "Add an exported Gemini, Gemini Notebook, or Claude conversation to \"${module.title}\"",
-              style: TextStyle(color: AppColors.textDisabled),
-            ),
-            onTap: () {
-              Navigator.pop(sheetContext);
-              importAiChat(context, intoModule: module);
-            },
-          ),
-          const SizedBox(height: AppSpacing.sm),
-        ],
-      ),
-    ),
-  );
 }

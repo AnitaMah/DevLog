@@ -4,6 +4,7 @@ import 'package:dev_log/models/note.dart';
 import 'package:dev_log/database/database_helper.dart';
 import 'package:dev_log/components/app_icon_button.dart';
 import 'package:dev_log/components/note_tile.dart';
+import 'package:dev_log/components/svg_icon.dart';
 import 'package:dev_log/layout/spatial_shell.dart';
 import 'package:dev_log/theme/app_theme.dart';
 
@@ -106,7 +107,7 @@ class _TaggedNotesScreenState extends State<TaggedNotesScreen> {
   Widget _buildBreadcrumb() {
     return Row(
       children: [
-        AppIconButton(icon: Icons.arrow_back, onPressed: () => Navigator.pop(context)),
+        AppIconButton(icon: 'arrow-left', onPressed: () => Navigator.pop(context)),
         const SizedBox(width: AppSpacing.sm),
         Text('~/tags', style: AppTextStyles.mono.copyWith(color: AppColors.accent)),
         Text(' / ', style: AppTextStyles.mono),
@@ -128,7 +129,7 @@ class _TaggedNotesScreenState extends State<TaggedNotesScreen> {
             height: 44,
             child: Row(
               children: [
-                Icon(Icons.tag, size: 16, color: AppColors.textDisabled),
+                SvgIcon('tag', size: 16, color: AppColors.textDisabled),
                 const SizedBox(width: AppSpacing.xs),
                 Expanded(
                   child: TextField(

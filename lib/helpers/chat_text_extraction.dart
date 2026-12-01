@@ -12,7 +12,54 @@ const _blockTags = {
 
 /// Tags whose content is dropped entirely rather than walked - their text
 /// isn't readable chat content.
-const _skippedTags = {'script', 'style', 'noscript'};
+///
+/// Beyond `script`/`style`/`noscript`, this also covers standard page
+/// furniture (`nav`/`header`/`aside`/`button`) and icon glyphs (`mat-icon`),
+/// plus - verified by walking the parsed tree of a real saved Gemini
+/// export, not assumed from tag names - its side-nav drawer
+/// (`bard-sidenav`, which lists the titles of *other*, unrelated
+/// conversations - a privacy leak if left in) and dropdown menus
+/// (`mat-menu`). Deliberately `bard-sidenav` and not the broader
+/// `side-navigation-v2`/`bard-sidenav-container` wrapping it: those also
+/// contain the actual chat content as a *sibling* of the drawer
+/// (`bard-sidenav-content`), so skipping them would drop the conversation
+/// itself.
+///
+/// Other providers' exports won't have these tags, so the entries are
+/// harmless no-ops there. [_isNoiseElement] below adds broader,
+/// class/attribute-based coverage of the same kind of chrome that isn't
+/// tied to one provider's current tag names.
+const _skippedTags = {
+  'script', 'style', 'noscript',
+  'nav', 'header', 'aside', 'button', 'mat-icon',
+  'bard-sidenav', 'chat-notifications', 'message-actions', 'mat-menu',
+};
+
+/// Catches export UI chrome that [_skippedTags] can't reach by tag name
+/// alone, identified from a real saved Gemini export:
+/// - `hide-on-print`: the class Gemini itself puts on elements it means to
+///   exclude from printing/exporting (action buttons, the side nav, the
+///   "Gemini can make mistakes" disclaimer) - confirmed, by walking the
+///   parsed tree, to never wrap the actual message content, so it's a safe
+///   and more update-resistant signal than any specific tag name.
+/// - a class starting with `gb_`: Google's cross-product top account bar,
+///   which otherwise leaks the signed-in user's name/email into the note.
+/// - hidden accessibility text: `role="tooltip"` elements, their
+///   `id="cdk-describedby-message-*"` targets, and Angular Material's
+///   `cdk-visually-hidden` labels - which duplicate every button's tooltip
+///   as plain text, detached from the message it belongs to.
+///
+/// None of this is conversation content. Other providers' exports are very
+/// unlikely to coincidentally use these same classes/ids, so this stays a
+/// no-op for them.
+bool _isNoiseElement(dom.Element element) {
+  if (element.classes.contains('hide-on-print')) return true;
+  if (element.classes.any((c) => c.startsWith('gb_'))) return true;
+  if (element.attributes['role'] == 'tooltip') return true;
+  if (element.id.startsWith('cdk-describedby-message')) return true;
+  if (element.classes.contains('cdk-visually-hidden')) return true;
+  return false;
+}
 
 /// Safety cap on how many DOM nodes the walk below will visit. A corrupted
 /// or adversarial export can nest tens of thousands of elements; past this
@@ -73,8 +120,10 @@ void _walkHtml(dom.Node root, StringBuffer buffer) {
     }
 
     if (frame.childIndex == 0 &&
-        (++visited > _maxHtmlNodesWalked || _skippedTags.contains(node.localName))) {
-      stack.removeLast(); // cap hit, or a script/style/noscript subtree
+        (++visited > _maxHtmlNodesWalked ||
+            _skippedTags.contains(node.localName) ||
+            _isNoiseElement(node))) {
+      stack.removeLast(); // cap hit, a skipped-tag subtree, or a11y noise
       continue;
     }
 

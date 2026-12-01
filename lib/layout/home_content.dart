@@ -3,6 +3,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import 'package:dev_log/components/main_top_bar.dart' show createNoteFlow;
 import 'package:dev_log/components/module_input_dialog.dart';
+import 'package:dev_log/components/svg_icon.dart';
 import 'package:dev_log/database/database_helper.dart';
 import 'package:dev_log/helpers/icon_helper.dart';
 import 'package:dev_log/helpers/quick_capture.dart';
@@ -12,6 +13,7 @@ import 'package:dev_log/models/note.dart';
 import 'package:dev_log/models/user_model.dart';
 import 'package:dev_log/screens/module_details_screen.dart';
 import 'package:dev_log/screens/note_editor_screen.dart';
+import 'package:dev_log/screens/notes_screen.dart';
 import 'package:dev_log/screens/tagged_notes_screen.dart';
 import 'package:dev_log/theme/app_theme.dart';
 
@@ -118,7 +120,7 @@ class _HomeContentState extends State<HomeContent> {
                       fontWeight: FontWeight.w600,
                     ),
                   ),
-                  icon: const Icon(Icons.add, size: 16),
+                  icon: SvgIcon('plus', size: 16),
                   label: const Text("New note"),
                 ),
               ],
@@ -191,24 +193,32 @@ class _HomeContentState extends State<HomeContent> {
                       for (final m in moduleBox.values) m.id: m,
                     };
                     final notesById = {for (final n in noteBox.values) n.id: n};
-                    // Mirrors the mockup's `flex: 2 1 420px` / `flex: 1 1 280px`
-                    // row - fills the full available width at a 2:1 ratio,
-                    // rather than two fixed-pixel-width boxes.
-                    return IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            flex: 2,
-                            child: _ActivityFeedCard(
-                              modulesById: modulesById,
-                              notesById: notesById,
-                            ),
+                    // Measured off the mockup at this viewport width: its two
+                    // columns come out ~655px / ~410px, i.e. 8:5 rather than
+                    // the 2:1 its `flex: 2 1 420px` / `flex: 1 1 280px` basis
+                    // suggests (the flex-basis floors pull it off a clean 2:1).
+                    // The activity feed sits in that same left column - the
+                    // mockup leaves the space beside it empty.
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          flex: 8,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _RecentNotesCard(modulesById: modulesById),
+                              const SizedBox(height: AppSpacing.xl),
+                              _ActivityFeedCard(
+                                modulesById: modulesById,
+                                notesById: notesById,
+                              ),
+                            ],
                           ),
-                          const SizedBox(width: 24),
-                          Expanded(flex: 1, child: _PopularTagsCard()),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 24),
+                        Expanded(flex: 5, child: _PopularTagsCard()),
+                      ],
                     );
                   },
                 );
@@ -233,7 +243,19 @@ class _ModulesSection extends StatelessWidget {
           children: [
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [Text("Your modules", style: AppTextStyles.title)],
+              children: [
+                Text("Your modules", style: AppTextStyles.title),
+                InkWell(
+                  onTap: () => showDialog(
+                    context: context,
+                    builder: (_) => const ModuleInputDialog(),
+                  ),
+                  child: Text(
+                    "View all",
+                    style: AppTextStyles.body.copyWith(color: AppColors.accent),
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: AppSpacing.md),
             GlassSurfaceGroup(
@@ -242,14 +264,12 @@ class _ModulesSection extends StatelessWidget {
                 physics: const NeverScrollableScrollPhysics(),
                 // Mirrors the mockup's CSS `repeat(auto-fill, minmax(220px, 1fr))` -
                 // columns are at least ~220px, however many fit the width.
-                // Aspect ratio matches the mockup's actual card content height
-                // (icon + title + meta line, ~125-135px) at that width - the
-                // mockup never sets a card height/aspect ratio explicitly, it
-                // just sizes to content, which comes out much wider/shorter
-                // than square.
+                // The ratio is measured off the mockup at this same viewport
+                // width: its cards come out ~257x147, i.e. 1.75 - at 1.95 they
+                // rendered noticeably shorter than the reference.
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: 260,
-                  childAspectRatio: 1.95,
+                  childAspectRatio: 1.75,
                   crossAxisSpacing: 16,
                   mainAxisSpacing: 16,
                 ),
@@ -312,9 +332,22 @@ class _ModuleCard extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
               const SizedBox(height: 2),
-              Text(
-                '${DatabaseHelper.getNotesCountForModule(module.id)} notes',
-                style: AppTextStyles.mono.copyWith(fontSize: 12),
+              Builder(
+                builder: (context) {
+                  final count = DatabaseHelper.getNotesCountForModule(module.id);
+                  return Text(
+                    // The mockup's meta line is "<n> нотаток · ред. <when>",
+                    // with the edit time relative ("2 год тому") rather than
+                    // a clock reading.
+                    [
+                      '$count ${count == 1 ? 'note' : 'notes'}',
+                      if (module.updatedAt != null) 'edited ${_timeAgo(module.updatedAt!)}',
+                    ].join(' · '),
+                    style: AppTextStyles.mono.copyWith(fontSize: 12),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  );
+                },
               ),
             ],
           ),
@@ -335,28 +368,17 @@ class _AddModuleTile extends StatelessWidget {
         context: context,
         builder: (_) => const ModuleInputDialog(),
       ),
-      child: Container(
-        decoration: BoxDecoration(
-          border: Border.all(
-            color: AppColors.cardBorder,
-            style: BorderStyle.solid,
-            width: 1.5,
-          ),
-          borderRadius: BorderRadius.circular(AppRadius.lg),
+      child: CustomPaint(
+        painter: _DashedRRectPainter(
+          color: AppColors.cardBorder,
+          radius: AppRadius.lg,
         ),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.add, size: 22, color: AppColors.textSecondary),
+            SvgIcon('plus', size: 22, color: AppColors.textSecondary),
             const SizedBox(height: AppSpacing.sm),
-            Text(
-              "Add module",
-              style: TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
+            Text("Add module", style: AppTextStyles.body),
           ],
         ),
       ),
@@ -364,10 +386,187 @@ class _AddModuleTile extends StatelessWidget {
   }
 }
 
+/// Dashed rounded-rect outline for [_AddModuleTile] - the mockup draws this
+/// card with a dashed border to read as "not a real module yet", unlike the
+/// solid-bordered module cards next to it. `BoxDecoration`'s `Border` has no
+/// dashed style, so this paints the outline by hand.
+class _DashedRRectPainter extends CustomPainter {
+  static const dashWidth = 5.0;
+  static const gapWidth = 4.0;
+
+  final Color color;
+  final double radius;
+
+  _DashedRRectPainter({required this.color, required this.radius});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rrect = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      Radius.circular(radius),
+    );
+    final path = Path()..addRRect(rrect);
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+
+    for (final metric in path.computeMetrics()) {
+      var distance = 0.0;
+      while (distance < metric.length) {
+        final next = distance + dashWidth;
+        canvas.drawPath(metric.extractPath(distance, next.clamp(0, metric.length)), paint);
+        distance = next + gapWidth;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedRRectPainter old) =>
+      old.color != color || old.radius != radius;
+}
+
+/// Relative "how long ago", used by the mockup's module-card meta lines
+/// ("ред. 2 год тому") and its activity rows - as opposed to
+/// [_relativeDay], which the Recent notes list uses to show a clock time
+/// for anything edited today.
+String _timeAgo(DateTime time) {
+  final diff = DateTime.now().difference(time);
+  if (diff.inMinutes < 1) return "just now";
+  if (diff.inMinutes < 60) return "${diff.inMinutes} min ago";
+  if (diff.inHours < 24) return "${diff.inHours}h ago";
+  return "${diff.inDays}d ago";
+}
+
+/// Formats [t] the way the mockup's "Recent notes" timestamps do: a plain
+/// time for today, "yesterday" for the day before, otherwise "Nd ago" -
+/// coarser than [_timeAgo], which favors minute/hour precision for very
+/// recent system events instead.
+String _relativeDay(DateTime t) {
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(t.year, t.month, t.day);
+  final dayDiff = today.difference(day).inDays;
+  if (dayDiff <= 0) {
+    return '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+  }
+  if (dayDiff == 1) return 'yesterday';
+  return '${dayDiff}d ago';
+}
+
+class _RecentNotesCard extends StatelessWidget {
+  final Map<String, Module> modulesById;
+  const _RecentNotesCard({required this.modulesById});
+
+  String _preview(String content) {
+    final firstLine = content.split('\n').first.trim();
+    return firstLine.isEmpty ? 'No content yet' : firstLine;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final notes = DatabaseHelper.getAllNotes()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final recent = notes.take(5).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text("Recent notes", style: AppTextStyles.title),
+            InkWell(
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => NotesScreen(searchFocusNode: FocusNode()),
+                ),
+              ),
+              child: Text(
+                "All notes",
+                style: AppTextStyles.body.copyWith(color: AppColors.accent),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
+        GlassPanel(
+          child: Container(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+            if (recent.isEmpty)
+              Text("No notes yet.", style: AppTextStyles.smallText)
+            else
+              for (final note in recent)
+                InkWell(
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => NoteEditorScreen(note: note)),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: AppColors.moduleColorFor(
+                                modulesById[note.moduleId]?.title ?? note.moduleId,
+                              ).$2,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.md),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                note.title,
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                _preview(note.content),
+                                style: AppTextStyles.cardSubtitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Text(_relativeDay(note.updatedAt), style: AppTextStyles.mono.copyWith(fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// Unified feed of the most recently changed notes and modules, mixed
 /// together and ranked by recency (`DatabaseHelper.getRecentActivity`) -
-/// replaces the old notes-only "Recent notes" card so project edits (new
-/// tasks, status changes, ...) show up here too, not just note edits.
+/// shown as its own full-width section below Recent notes/Popular tags,
+/// matching the mockup.
 class _ActivityFeedCard extends StatefulWidget {
   final Map<String, Module> modulesById;
   final Map<String, Note> notesById;
@@ -379,25 +578,6 @@ class _ActivityFeedCard extends StatefulWidget {
 
 class _ActivityFeedCardState extends State<_ActivityFeedCard> {
   String? _moduleFilter;
-  String? _tagFilter;
-  DateTimeRange? _dateFilter;
-
-  String _timeAgo(DateTime time) {
-    final diff = DateTime.now().difference(time);
-    if (diff.inMinutes < 1) return "just now";
-    if (diff.inMinutes < 60) return "${diff.inMinutes} min ago";
-    if (diff.inHours < 24) return "${diff.inHours}h ago";
-    return "${diff.inDays}d ago";
-  }
-
-  String _subtitleFor(ActivityItem item) {
-    if (item.type == ActivityType.note) {
-      final content = widget.notesById[item.id]?.content ?? '';
-      return content.isNotEmpty ? content.split('\n').first : 'No content';
-    }
-    final description = widget.modulesById[item.id]?.description ?? '';
-    return description.isNotEmpty ? description : 'Module updated';
-  }
 
   void _open(BuildContext context, ActivityItem item) {
     if (item.type == ActivityType.note) {
@@ -418,138 +598,47 @@ class _ActivityFeedCardState extends State<_ActivityFeedCard> {
     }
   }
 
-  Future<void> _pickDateRange(BuildContext context) async {
-    final picked = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
-      initialDateRange: _dateFilter,
-    );
-    if (picked != null) setState(() => _dateFilter = picked);
-  }
-
-  String _dateLabel(DateTimeRange range) {
-    String label(DateTime d) => '${_months[d.month - 1]} ${d.day}';
-    return '${label(range.start)} – ${label(range.end)}';
-  }
-
   @override
   Widget build(BuildContext context) {
     final modules = widget.modulesById.values.toList()
       ..sort((a, b) => a.title.compareTo(b.title));
-    final tags = DatabaseHelper.getAllTagsWithCounts();
     final activity = DatabaseHelper.getRecentActivity(
       limit: 5,
       moduleId: _moduleFilter,
-      tag: _tagFilter,
-      after: _dateFilter?.start,
-      // DateTimeRange.end is midnight of the end day - extend to its end so
-      // that day's own activity is still included.
-      before: _dateFilter?.end.add(const Duration(days: 1, microseconds: -1)),
     );
-    final hasFilters =
-        _moduleFilter != null || _tagFilter != null || _dateFilter != null;
 
-    return GlassPanel(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text("Activity feed", style: AppTextStyles.title),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.lg,
-                vertical: AppSpacing.sm,
-              ),
-              child: Text("Activity feed", style: AppTextStyles.sectionTitle),
+            _ModuleFilterPill(
+              label: "All",
+              active: _moduleFilter == null,
+              onTap: () => setState(() => _moduleFilter = null),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.lg,
-                0,
-                AppSpacing.lg,
-                AppSpacing.sm,
+            for (final module in modules)
+              _ModuleFilterPill(
+                label: module.title,
+                active: _moduleFilter == module.id,
+                onTap: () => setState(() => _moduleFilter = module.id),
               ),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  PopupMenuButton<String?>(
-                    color: AppColors.sidebarBackground,
-                    onSelected: (value) =>
-                        setState(() => _moduleFilter = value),
-                    itemBuilder: (context) => [
-                      const PopupMenuItem(
-                        value: null,
-                        child: Text("All modules"),
-                      ),
-                      for (final module in modules)
-                        PopupMenuItem(
-                          value: module.id,
-                          child: Text(module.title),
-                        ),
-                    ],
-                    child: _FilterChip(
-                      icon: Icons.folder_outlined,
-                      label: _moduleFilter == null
-                          ? "Module"
-                          : (widget.modulesById[_moduleFilter]?.title ??
-                                "Module"),
-                      active: _moduleFilter != null,
-                    ),
-                  ),
-                  PopupMenuButton<String?>(
-                    color: AppColors.sidebarBackground,
-                    onSelected: (value) => setState(() => _tagFilter = value),
-                    itemBuilder: (context) => [
-                      const PopupMenuItem(value: null, child: Text("All tags")),
-                      for (final entry in tags)
-                        PopupMenuItem(
-                          value: entry.key,
-                          child: Text("#${entry.key}"),
-                        ),
-                    ],
-                    child: _FilterChip(
-                      icon: Icons.tag,
-                      label: _tagFilter == null ? "Tag" : "#$_tagFilter",
-                      active: _tagFilter != null,
-                    ),
-                  ),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                    onTap: () => _pickDateRange(context),
-                    child: _FilterChip(
-                      icon: Icons.calendar_today_outlined,
-                      label: _dateFilter == null
-                          ? "Date range"
-                          : _dateLabel(_dateFilter!),
-                      active: _dateFilter != null,
-                    ),
-                  ),
-                  if (hasFilters)
-                    InkWell(
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                      onTap: () => setState(() {
-                        _moduleFilter = null;
-                        _tagFilter = null;
-                        _dateFilter = null;
-                      }),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 6,
-                        ),
-                        child: Icon(
-                          Icons.close,
-                          size: 16,
-                          color: AppColors.textDisabled,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
+        GlassPanel(
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
             if (activity.isEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(
@@ -559,9 +648,7 @@ class _ActivityFeedCardState extends State<_ActivityFeedCard> {
                   AppSpacing.lg,
                 ),
                 child: Text(
-                  hasFilters
-                      ? "No activity matches these filters."
-                      : "No activity yet.",
+                  _moduleFilter != null ? "No activity in this module yet." : "No activity yet.",
                   style: AppTextStyles.smallText,
                 ),
               )
@@ -569,10 +656,8 @@ class _ActivityFeedCardState extends State<_ActivityFeedCard> {
               ...activity.map((item) {
                 final moduleTitle =
                     widget.modulesById[item.moduleId]?.title ?? item.moduleId;
-                final (_, dotColor) = AppColors.moduleColorFor(moduleTitle);
-                final icon = item.type == ActivityType.module
-                    ? Icons.folder_outlined
-                    : Icons.description_outlined;
+                final (badgeBg, badgeFg) = AppColors.moduleColorFor(moduleTitle);
+                final icon = item.type == ActivityType.module ? 'folder' : 'pen';
                 return InkWell(
                   onTap: () => _open(context, item),
                   child: Container(
@@ -580,24 +665,16 @@ class _ActivityFeedCardState extends State<_ActivityFeedCard> {
                       horizontal: AppSpacing.lg,
                       vertical: AppSpacing.md,
                     ),
-                    decoration: BoxDecoration(
-                      border: Border(
-                        top: BorderSide(color: AppColors.rowDivider),
-                      ),
-                    ),
                     child: Row(
                       children: [
                         Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: dotColor,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
+                          width: 28,
+                          height: 28,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(color: badgeBg, shape: BoxShape.circle),
+                          child: SvgIcon(icon, size: 13, color: badgeFg),
                         ),
                         const SizedBox(width: AppSpacing.md),
-                        Icon(icon, size: 14, color: AppColors.textDisabled),
-                        const SizedBox(width: AppSpacing.sm),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -606,79 +683,69 @@ class _ActivityFeedCardState extends State<_ActivityFeedCard> {
                                 item.title,
                                 style: TextStyle(
                                   color: AppColors.textPrimary,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w500,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
+                              const SizedBox(height: 2),
+                              // The mockup puts the module and the time
+                              // together on the meta line ("Проєкти · 20 хв
+                              // тому") rather than floating the time to the
+                              // row's right edge.
                               Text(
-                                _subtitleFor(item),
-                                style: AppTextStyles.cardSubtitle,
+                                '$moduleTitle · ${_timeAgo(item.timestamp)}',
+                                style: AppTextStyles.mono.copyWith(fontSize: 12),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ],
                           ),
                         ),
-                        Text(
-                          _timeAgo(item.timestamp),
-                          style: AppTextStyles.mono.copyWith(fontSize: 12),
-                        ),
                       ],
                     ),
                   ),
                 );
               }),
-          ],
+              ],
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 }
 
-/// A small pill shown inside a [PopupMenuButton]/[InkWell], used for the
-/// activity feed's module/tag/date-range quick filters. Purely visual -
-/// the tap handling and selected value live in whatever wraps it.
-class _FilterChip extends StatelessWidget {
-  final IconData icon;
+/// A module quick-filter pill for the activity feed, matching the mockup's
+/// plain text pills ("Усі" / module name) rather than an icon+dropdown.
+class _ModuleFilterPill extends StatelessWidget {
   final String label;
   final bool active;
+  final VoidCallback onTap;
 
-  const _FilterChip({
-    required this.icon,
-    required this.label,
-    required this.active,
-  });
+  const _ModuleFilterPill({required this.label, required this.active, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: active ? AppColors.accentMutedBg : AppColors.background,
-        border: Border.all(
-          color: active ? AppColors.accent : AppColors.cardBorder,
+    return InkWell(
+      borderRadius: BorderRadius.circular(AppRadius.pill),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? AppColors.accentMutedBg : AppColors.background,
+          border: Border.all(color: active ? AppColors.accent : AppColors.cardBorder),
+          borderRadius: BorderRadius.circular(AppRadius.pill),
         ),
-        borderRadius: BorderRadius.circular(AppRadius.pill),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            icon,
-            size: 13,
+        child: Text(
+          label,
+          style: AppTextStyles.body.copyWith(
+            fontSize: 13,
             color: active ? AppColors.accentMutedFg : AppColors.textSecondary,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w400,
           ),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: AppTextStyles.mono.copyWith(
-              fontSize: 12,
-              color: active ? AppColors.accentMutedFg : AppColors.textSecondary,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -689,14 +756,26 @@ class _PopularTagsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final tags = DatabaseHelper.getAllTagsWithCounts();
 
-    return GlassPanel(
-      child: Container(
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text("Popular tags", style: AppTextStyles.sectionTitle),
-            const SizedBox(height: AppSpacing.md),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Matches the mockup's `.section-head` height so this column's card
+        // starts at the same y as the Recent notes card beside it, whose
+        // header row is taller (it carries an "All notes" link).
+        SizedBox(
+          height: AppTextStyles.title.fontSize! * 1.4,
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text("Popular tags", style: AppTextStyles.title),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        GlassPanel(
+          child: Container(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
             if (tags.isEmpty)
               Text(
                 "Tags appear here as you add them while editing notes.",
@@ -738,9 +817,11 @@ class _PopularTagsCard extends StatelessWidget {
                     )
                     .toList(),
               ),
-          ],
+              ],
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:dev_log/components/svg_icon.dart';
 import 'package:dev_log/models/note.dart';
 import 'package:dev_log/theme/app_theme.dart';
 import 'package:dev_log/screens/note_editor_screen.dart';
@@ -28,7 +29,7 @@ class NoteTile extends StatelessWidget {
           side: BorderSide(color: AppColors.cardBorder),
         ),
         child: ListTile(
-          leading: const Icon(Icons.description_outlined, color: AppColors.accent, size: 20),
+          leading: SvgIcon('notebook', color: AppColors.accent, size: 20),
           title: Text(note.title, style: AppTextStyles.cardTitle),
           subtitle: Text(
             _preview(note.content),
@@ -36,7 +37,7 @@ class NoteTile extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled, size: 18),
+          trailing: SvgIcon('chevron-right', color: AppColors.textDisabled, size: 18),
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute(builder: (_) => NoteEditorScreen(note: note)),

@@ -3,6 +3,8 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import 'package:dev_log/components/svg_icon.dart';
+
 /// Colors that respond to [AppColors.modeNotifier]. Listen to that notifier
 /// at the app root ([DevLogApp]) to rebuild the whole tree when the mode
 /// changes — these are plain getters, not part of Flutter's Theme system,
@@ -397,7 +399,7 @@ class AnchorBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.location_on, size: 11, color: AppColors.anchorFg),
+          SvgIcon('map-pin', size: 11, color: AppColors.anchorFg),
           const SizedBox(width: 6),
           Text(
             label,
@@ -418,7 +420,7 @@ class AnchorBadge extends StatelessWidget {
 /// reference's theme-toggle button style. Used by the sidebar footer and
 /// by full-screen routes (e.g. [ModuleDetailsScreen]) for header actions.
 class AppIconButtonSquare extends StatelessWidget {
-  final IconData icon;
+  final String icon;
   final VoidCallback onPressed;
   const AppIconButtonSquare({
     super.key,
@@ -439,7 +441,7 @@ class AppIconButtonSquare extends StatelessWidget {
           border: Border.all(color: AppColors.cardBorder),
           borderRadius: BorderRadius.circular(AppRadius.md),
         ),
-        child: Icon(icon, size: 16, color: AppColors.textSecondary),
+        child: SvgIcon(icon, size: 16, color: AppColors.textSecondary),
       ),
     );
   }

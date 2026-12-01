@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:hive/hive.dart';
+import 'package:dev_log/components/svg_icon.dart';
 import 'package:dev_log/models/user_model.dart';
 import 'package:dev_log/theme/app_theme.dart';
 import 'package:image_picker/image_picker.dart';
@@ -83,7 +84,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             Align(
               alignment: Alignment.centerLeft,
               child: IconButton(
-                icon: Icon(Icons.arrow_back, color: AppColors.textPrimary),
+                icon: SvgIcon('arrow-left', color: AppColors.textPrimary),
                 onPressed: () => Navigator.pop(context),
               ),
             ),
@@ -95,7 +96,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 backgroundColor: AppColors.cardBackground,
                 backgroundImage: _selectedAvatar != null ? FileImage(_selectedAvatar!) : null,
                 child: _selectedAvatar == null
-                    ? Icon(Icons.person, size: 50, color: AppColors.textDisabled)
+                    ? SvgIcon('user-round', size: 50, color: AppColors.textDisabled)
                     : null,
               ),
             ),

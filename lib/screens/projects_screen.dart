@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-
 import 'package:dev_log/components/module_input_dialog.dart';
+import 'package:dev_log/components/svg_icon.dart';
 import 'package:dev_log/database/database_helper.dart';
 import 'package:dev_log/models/module.dart';
 import 'package:dev_log/components/project_hero_card.dart';
@@ -69,7 +69,7 @@ class ProjectsScreen extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        icon: const Icon(Icons.add, size: 16),
+                        icon: SvgIcon('plus', size: 16),
                         label: const Text("New project"),
                       ),
                     ),

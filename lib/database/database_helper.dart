@@ -8,6 +8,8 @@ import '../models/module.dart';
 import '../models/project_task.dart';
 import '../models/user_model.dart';
 import '../models/note.dart';
+import '../models/note_attachment.dart';
+import '../helpers/attachment_storage.dart';
 import '../theme/app_theme.dart';
 
 class DatabaseHelper {
@@ -54,6 +56,7 @@ class DatabaseHelper {
     Hive.registerAdapter(ModuleAdapter());
     Hive.registerAdapter(UserModelAdapter());
     Hive.registerAdapter(NoteAdapter());
+    Hive.registerAdapter(NoteAttachmentAdapter());
     Hive.registerAdapter(ProjectTaskAdapter());
     final cipher = await _loadOrCreateCipher();
     await _openEncryptedBox<Module>(_modulesBox, cipher);
@@ -169,6 +172,25 @@ class DatabaseHelper {
   static Future<void> updateNote(Note note,
       {String? title, String? content, List<String>? tags, String? aiSource, String? moduleId}) async {
     await note.update(title: title, content: content, tags: tags, aiSource: aiSource, moduleId: moduleId);
+  }
+
+  static Future<void> addAttachment(Note note, NoteAttachment attachment) async {
+    note.attachments.add(attachment);
+    await note.save();
+  }
+
+  /// Removes the attachment record and deletes its stored copy on disk -
+  /// the two are kept in sync here so no call site can do one without the
+  /// other and leak an orphaned file.
+  static Future<void> removeAttachment(Note note, String attachmentId) async {
+    NoteAttachment? attachment;
+    for (final a in note.attachments) {
+      if (a.id == attachmentId) attachment = a;
+    }
+    if (attachment == null) return;
+    note.attachments.removeWhere((a) => a.id == attachmentId);
+    await note.save();
+    await deleteAttachmentFile(attachment.storedPath);
   }
 
   static Future<void> deleteNote(String noteId) async {

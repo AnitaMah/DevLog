@@ -143,7 +143,7 @@ class _ModuleInputDialogState extends State<ModuleInputDialog> {
           ),
           if (_deadline != null)
             AppIconButton(
-              icon: Icons.close,
+              icon: 'close',
               onPressed: () => setState(() => _deadline = null),
             ),
         ],
