@@ -58,7 +58,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: Text("Import data?", style: TextStyle(color: AppColors.textPrimary)),
         content: Text(
           "This replaces every module and note currently in the app with "
-          "the contents of the selected file. This can't be undone.",
+          "the contents of the selected file. A safety copy of your current "
+          "data is saved first - pick it up from Restore backup if you need "
+          "it back.",
           style: TextStyle(color: AppColors.textSecondary),
         ),
         actions: [
@@ -80,9 +82,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await DatabaseHelper.importDataFromJson(contents);
       _showMessage('Import complete.');
     } catch (e) {
-      _showMessage('Import failed: not a valid DevLog export file.');
+      // The validator names the field it choked on, which is far more use
+      // than "not a valid file" when someone is trying to fix an export by
+      // hand. Nothing was replaced - the check runs before any write.
+      _showMessage('Import failed, your data is unchanged. ${_reasonFor(e)}');
     }
   }
+
+  /// A one-line reason for a failed import or restore. Validation failures
+  /// carry a useful message; anything else (an unreadable file, a full
+  /// disk) doesn't, so it stays generic.
+  String _reasonFor(Object error) => error is FormatException
+      ? 'Not a valid DevLog file: ${error.message}'
+      : 'Could not read the file.';
 
   Future<void> _createBackup() async {
     final json = DatabaseHelper.exportBackupAsJson();
@@ -145,7 +157,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) setState(() {}); // picks up a restored dark-mode preference
       _showMessage('Restore complete.');
     } catch (e) {
-      _showMessage('Restore failed: not a valid DevLog backup file.');
+      _showMessage('Restore failed, your data is unchanged. ${_reasonFor(e)}');
     }
   }
 
@@ -156,8 +168,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         backgroundColor: AppColors.sidebarBackground,
         title: Text("Clear all data?", style: TextStyle(color: AppColors.textPrimary)),
         content: Text(
-          "This permanently deletes every module and note. Your profile and theme "
-          "preference are kept. This can't be undone.",
+          "This deletes every module and note. Your profile and theme "
+          "preference are kept. A safety copy is saved first - pick it up "
+          "from Restore backup if you need it back.",
           style: TextStyle(color: AppColors.textSecondary),
         ),
         actions: [
@@ -173,13 +186,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
 
-    if (confirmed == true) {
+    if (confirmed != true) return;
+
+    try {
       await DatabaseHelper.clearAllData();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("All modules and notes deleted.")),
-        );
-      }
+      _showMessage("All modules and notes deleted.");
+    } catch (e) {
+      // clearAllData refuses to delete anything it couldn't back up first.
+      _showMessage("Nothing was deleted: the safety copy could not be saved.");
     }
   }
 

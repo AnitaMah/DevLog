@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import 'package:dev_log/database/database_helper.dart';
+import 'package:dev_log/helpers/auto_backup.dart';
 import 'package:dev_log/models/account_record.dart';
 import 'package:dev_log/models/activity_item.dart';
 import 'package:dev_log/models/module.dart';
@@ -22,10 +23,17 @@ import 'package:dev_log/models/user_model.dart';
 
 void main() {
   late Directory tempDir;
+  late Directory backupDir;
 
   setUp(() async {
     tempDir = await Directory.systemTemp.createTemp('dev_log_db_test');
     Hive.init(tempDir.path);
+
+    // Destructive operations refuse to run unless they can write an
+    // automatic backup first, and the real location goes through
+    // path_provider - unavailable here. Point it at the test's temp dir.
+    backupDir = Directory('${tempDir.path}/auto_backups');
+    autoBackupDir = () async => backupDir;
 
     if (!Hive.isAdapterRegistered(0)) Hive.registerAdapter(ModuleAdapter());
     if (!Hive.isAdapterRegistered(1)) Hive.registerAdapter(UserModelAdapter());
@@ -41,6 +49,7 @@ void main() {
   });
 
   tearDown(() async {
+    resetAutoBackupDir();
     await Hive.deleteFromDisk();
     if (await tempDir.exists()) {
       await tempDir.delete(recursive: true);

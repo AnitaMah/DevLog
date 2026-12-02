@@ -26,8 +26,9 @@ Future<bool> confirmAndDeleteModule(BuildContext context, Module module) async {
       backgroundColor: AppColors.sidebarBackground,
       title: Text("Delete module?", style: TextStyle(color: AppColors.textPrimary)),
       content: Text(
-        "This permanently deletes \"${module.title}\", along with every "
-        "submodule and note inside it. This can't be undone.",
+        "This deletes \"${module.title}\", along with every submodule and "
+        "note inside it. A safety copy of your data is saved first - pick "
+        "it up from Settings > Restore backup if you need it back.",
         style: TextStyle(color: AppColors.textSecondary),
       ),
       actions: [
@@ -43,11 +44,22 @@ Future<bool> confirmAndDeleteModule(BuildContext context, Module module) async {
     ),
   );
 
-  if (confirmed == true) {
+  if (confirmed != true) return false;
+
+  try {
     await DatabaseHelper.deleteModule(module.id);
     return true;
+  } catch (e) {
+    // deleteModule refuses to delete a non-empty module it couldn't back
+    // up first, so the module is still there - say so rather than letting
+    // the caller navigate away from something that still exists.
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Nothing was deleted: the safety copy could not be saved.")),
+      );
+    }
+    return false;
   }
-  return false;
 }
 
 /// Bottom sheet offering the three ways to bring outside content in.

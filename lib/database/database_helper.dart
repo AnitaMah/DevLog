@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import '../helpers/auto_backup.dart';
+import '../helpers/export_schema.dart';
 import '../helpers/id_generator.dart';
 import '../models/account_record.dart';
 import '../models/activity_item.dart';
@@ -20,8 +22,18 @@ class DatabaseHelper {
   static const String _noteDraftsBox = 'noteDrafts';
   static const String _accountsBox = 'accounts';
 
+  /// Holds a pending import's payload and the flag saying whether its swap
+  /// into the live boxes finished. See [_applyStagedImport].
+  static const String _importStagingBox = 'importStaging';
+
   static const _secureStorage = FlutterSecureStorage();
   static const _encryptionKeyName = 'hive_encryption_key';
+
+  /// The cipher [init] opened the boxes with, kept so boxes opened later
+  /// (the import staging box) match. Null under plain `flutter test`, where
+  /// the boxes are opened unencrypted by the test's own setup - passing
+  /// null to `encryptionCipher` is the same as not passing it.
+  static HiveAesCipher? _cipher;
 
   /// The AES key lives in the platform keystore/keychain, not in the Hive
   /// files themselves - losing it (e.g. clearing secure storage without
@@ -62,11 +74,18 @@ class DatabaseHelper {
     Hive.registerAdapter(ProjectTaskAdapter());
     Hive.registerAdapter(AccountRecordAdapter());
     final cipher = await _loadOrCreateCipher();
+    _cipher = cipher;
     await _openEncryptedBox<Module>(_modulesBox, cipher);
     await _openEncryptedBox<UserModel>(_userBox, cipher);
     await _openEncryptedBox<Note>(_notesBox, cipher);
     await _openEncryptedBox<dynamic>(_noteDraftsBox, cipher);
     await _openEncryptedBox<AccountRecord>(_accountsBox, cipher);
+
+    // An import that was interrupted between clearing the live boxes and
+    // refilling them finishes here, before anything can read half a
+    // database. Runs before the theme read below, since a resumed backup
+    // restore can carry the user's preference with it.
+    await finishInterruptedImport();
 
     // Restore the saved light/dark preference, if any.
     if (_users.isNotEmpty) {
@@ -127,15 +146,34 @@ class DatabaseHelper {
     return null;
   }
 
+  /// Deletes [moduleId] and everything under it - submodules and their
+  /// notes included.
+  ///
+  /// Takes an automatic backup first when the subtree actually holds
+  /// something, so a mis-tapped delete of a module full of notes is
+  /// recoverable through Settings > Restore; if that backup can't be
+  /// written, nothing is deleted. An empty module destroys nothing, so it
+  /// skips the backup - the import flows delete a freshly created empty
+  /// module to roll themselves back, and that shouldn't spend one of the
+  /// kept copies.
   static Future<void> deleteModule(String moduleId) async {
     final module = _findModule(moduleId);
     if (module == null) return; // already deleted - nothing to do
 
-    // Delete the module along with any submodules that point at it,
-    // and any notes that belong to it.
-    final children = getSubmodules(moduleId);
-    for (final child in children) {
-      await deleteModule(child.id);
+    if (getSubmodules(moduleId).isNotEmpty || getNotesForModule(moduleId).isNotEmpty) {
+      await writeAutoBackup(exportBackupAsJson(), reason: 'delete-module');
+    }
+    await _deleteModuleTree(moduleId);
+  }
+
+  /// The recursive half of [deleteModule], split out so the backup is taken
+  /// once for the whole subtree rather than once per level.
+  static Future<void> _deleteModuleTree(String moduleId) async {
+    final module = _findModule(moduleId);
+    if (module == null) return;
+
+    for (final child in getSubmodules(moduleId)) {
+      await _deleteModuleTree(child.id);
     }
     for (final note in getNotesForModule(moduleId)) {
       await note.delete();
@@ -394,69 +432,143 @@ class DatabaseHelper {
       const JsonEncoder.withIndent('  ').convert(exportData());
 
   /// Replaces every module and note with the contents of a previously
-  /// exported JSON string. Throws a [FormatException] if [jsonStr] doesn't
-  /// look like a DevLog export.
-  static Future<void> importDataFromJson(String jsonStr) async {
-    final decoded = jsonDecode(jsonStr);
-    if (decoded is! Map<String, dynamic> ||
-        decoded['modules'] is! List ||
-        decoded['notes'] is! List) {
-      throw const FormatException('Not a valid DevLog export file.');
-    }
+  /// exported JSON string. Throws a [FormatException] - an
+  /// [ExportFormatException], naming the offending field - if [jsonStr]
+  /// isn't a valid DevLog export, in which case nothing is written.
+  static Future<void> importDataFromJson(String jsonStr) =>
+      _import(jsonStr, restoreUser: false);
 
-    final modulesJson = decoded['modules'] as List;
-    final notesJson = decoded['notes'] as List;
+  /// Restores a full device snapshot produced by [exportBackupAsJson]:
+  /// every module and note, plus the user's profile and theme preference.
+  /// Throws a [FormatException] if [jsonStr] isn't a valid DevLog backup.
+  static Future<void> restoreBackupFromJson(String jsonStr) =>
+      _import(jsonStr, restoreUser: true);
 
+  /// The one import path, in four steps that are ordered the way they are
+  /// so that no interruption can leave the app with less data than it
+  /// started with:
+  ///
+  /// 1. Validate the whole file ([parseExport]). Every type, reference and
+  ///    cap is checked here, with nothing written - so a malformed file
+  ///    fails with the old data still in place. This is what the previous
+  ///    version got wrong: it cleared both boxes and *then* started
+  ///    casting, so one bad record anywhere emptied the database.
+  /// 2. Take an automatic backup of what's about to be replaced, in the
+  ///    same format as the Settings "Backup" action, so the user can get
+  ///    back to now through "Restore". A backup that can't be written
+  ///    aborts the import.
+  /// 3. Stage the validated payload in its own box and flush it, with the
+  ///    swap marked pending. Still nothing touched in the live boxes.
+  /// 4. Swap: clear the live boxes and refill them from the staged
+  ///    payload, then drop the staging. If the process dies inside this
+  ///    window, the pending mark survives and [finishInterruptedImport]
+  ///    replays the swap on next launch.
+  static Future<void> _import(String jsonStr, {required bool restoreUser}) async {
+    final validated = parseExport(jsonStr); // step 1 - may throw, writes nothing
+
+    await writeAutoBackup(exportBackupAsJson(), reason: 'import'); // step 2
+
+    final staging = await _openStagingBox(); // step 3
+    await staging.putAll({
+      _stagedPayloadKey: jsonStr,
+      _stagedRestoreUserKey: restoreUser,
+      _stagedPendingKey: true,
+    });
+    await staging.flush();
+
+    await _applyStagedImport(validated, restoreUser: restoreUser, staging: staging); // step 4
+  }
+
+  static const String _stagedPayloadKey = 'payload';
+  static const String _stagedRestoreUserKey = 'restoreUser';
+  static const String _stagedPendingKey = 'pending';
+
+  static Future<Box> _openStagingBox() =>
+      Hive.isBoxOpen(_importStagingBox)
+          ? Future.value(Hive.box(_importStagingBox))
+          : Hive.openBox(_importStagingBox, encryptionCipher: _cipher);
+
+  /// Writes a validated payload into the live boxes and clears the staging.
+  /// The only part of an import that destroys anything, kept as short as it
+  /// can be: all the work that can fail already happened.
+  static Future<void> _applyStagedImport(
+    ValidatedExport export, {
+    required bool restoreUser,
+    required Box staging,
+  }) async {
     await _modules.clear();
     await _notes.clear();
 
-    for (final entry in modulesJson) {
-      final map = entry as Map<String, dynamic>;
-      await _modules.add(Module(
-        id: map['id'] as String,
-        title: map['title'] as String,
-        parentId: map['parentId'] as String?,
-        lastOpenedAt: map['lastOpenedAt'] != null
-            ? DateTime.parse(map['lastOpenedAt'] as String)
-            : null,
-        iconName: map['iconName'] as String? ?? 'folder',
-        description: map['description'] as String? ?? '',
-        isProject: map['isProject'] as bool? ?? false,
-        status: map['status'] as String? ?? 'in_progress',
-        repoUrl: map['repoUrl'] as String?,
-        deadline: map['deadline'] != null
-            ? DateTime.parse(map['deadline'] as String)
-            : null,
-        updatedAt: map['updatedAt'] != null
-            ? DateTime.parse(map['updatedAt'] as String)
-            : null,
-        tasks: (map['tasks'] as List?)
-            ?.map((t) => ProjectTask(
-                  title: (t as Map)['title'] as String,
-                  done: t['done'] as bool? ?? false,
-                  dueDate: t['dueDate'] != null ? DateTime.parse(t['dueDate'] as String) : null,
-                ))
-            .toList(),
-      ));
+    for (final module in export.modules) {
+      await _modules.add(module);
+    }
+    for (final note in export.notes) {
+      await _notes.add(note);
+    }
+    if (restoreUser) {
+      await _applyRestoredUser(export.user);
     }
 
-    for (final entry in notesJson) {
-      final map = entry as Map<String, dynamic>;
-      await _notes.add(Note(
-        id: map['id'] as String,
-        moduleId: map['moduleId'] as String,
-        title: map['title'] as String,
-        content: map['content'] as String? ?? '',
-        createdAt: map['createdAt'] != null
-            ? DateTime.parse(map['createdAt'] as String)
-            : null,
-        updatedAt: map['updatedAt'] != null
-            ? DateTime.parse(map['updatedAt'] as String)
-            : null,
-        tags: (map['tags'] as List?)?.map((t) => t.toString()).toList(),
-        aiSource: map['aiSource'] as String?,
-      ));
+    await staging.clear();
+    await staging.flush();
+  }
+
+  /// Replays an import whose swap was interrupted (power loss, kill, crash)
+  /// from the payload still staged on disk. A staged payload with no
+  /// pending mark is just leftovers and is dropped.
+  ///
+  /// Called by [init]; exposed for tests, which don't go through init.
+  static Future<void> finishInterruptedImport() async {
+    final staging = await _openStagingBox();
+    if (staging.isEmpty) return;
+
+    final payload = staging.get(_stagedPayloadKey);
+    final pending = staging.get(_stagedPendingKey) == true;
+    if (!pending || payload is! String) {
+      await staging.clear();
+      return;
     }
+
+    try {
+      final validated = parseExport(payload);
+      await _applyStagedImport(
+        validated,
+        restoreUser: staging.get(_stagedRestoreUserKey) == true,
+        staging: staging,
+      );
+    } on FormatException {
+      // The staged payload was validated before it was written, so this
+      // means the staging box itself is damaged. Nothing to replay from -
+      // drop it rather than refuse to start, and leave whatever survived
+      // in the live boxes alone. The automatic backup from step 2 is the
+      // user's way back.
+      await staging.clear();
+    }
+  }
+
+  /// Applies a backup's user block, or leaves the profile alone when the
+  /// backup carried none (a plain export, or a backup from before any
+  /// profile existed).
+  static Future<void> _applyRestoredUser(ValidatedUser? userJson) async {
+    if (userJson == null) return;
+
+    final isDark = userJson.isDarkMode;
+    if (_users.isEmpty) {
+      await _users.add(UserModel(
+        name: userJson.name ?? 'User',
+        email: userJson.email ?? '',
+        avatarPath: userJson.avatarPath ?? 'assets/images/default_avatar.png',
+        isDarkMode: isDark,
+      ));
+    } else {
+      final user = _users.getAt(0)!;
+      user.name = userJson.name ?? user.name;
+      user.email = userJson.email ?? user.email;
+      user.avatarPath = userJson.avatarPath ?? user.avatarPath;
+      user.isDarkMode = isDark;
+      await user.save();
+    }
+    AppColors.setDark(isDark);
   }
 
   /// A full snapshot for backup/restore: everything [exportData] covers,
@@ -482,40 +594,14 @@ class DatabaseHelper {
   static String exportBackupAsJson() =>
       const JsonEncoder.withIndent('  ').convert(exportBackupData());
 
-  /// Restores a full device snapshot produced by [exportBackupAsJson]:
-  /// every module and note (via [importDataFromJson]), plus the user's
-  /// profile and theme preference. Throws a [FormatException] if [jsonStr]
-  /// doesn't look like a DevLog backup.
-  static Future<void> restoreBackupFromJson(String jsonStr) async {
-    await importDataFromJson(jsonStr);
-
-    final userJson = (jsonDecode(jsonStr) as Map<String, dynamic>)['user'] as Map<String, dynamic>?;
-    if (userJson == null) return;
-
-    final isDark = userJson['isDarkMode'] as bool? ?? true;
-    if (_users.isEmpty) {
-      await _users.add(UserModel(
-        name: userJson['name'] as String? ?? 'User',
-        email: userJson['email'] as String? ?? '',
-        avatarPath: userJson['avatarPath'] as String? ?? 'assets/images/default_avatar.png',
-        isDarkMode: isDark,
-      ));
-    } else {
-      final user = _users.getAt(0)!;
-      user.name = userJson['name'] as String? ?? user.name;
-      user.email = userJson['email'] as String? ?? user.email;
-      user.avatarPath = userJson['avatarPath'] as String? ?? user.avatarPath;
-      user.isDarkMode = isDark;
-      await user.save();
-    }
-    AppColors.setDark(isDark);
-  }
-
   // --- Danger zone ---
 
   /// Deletes every module and note. Leaves the user's profile and theme
-  /// preference untouched.
+  /// preference untouched. Takes an automatic backup first, so "Delete
+  /// everything" stays recoverable through "Restore"; if that backup can't
+  /// be written, nothing is deleted.
   static Future<void> clearAllData() async {
+    await writeAutoBackup(exportBackupAsJson(), reason: 'clear');
     await _modules.clear();
     await _notes.clear();
     await _noteDrafts.clear();
