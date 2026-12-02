@@ -55,6 +55,17 @@ class AccountRecord extends HiveObject {
   @HiveField(8)
   DateTime? lastLoginAt;
 
+  /// Salt for the second KDF call, the one that derives the Hive storage key
+  /// from the same password. Never [kdfSalt]: with a shared salt the stored
+  /// [passwordHash] and the encryption key would be the same derivation, so
+  /// reading the record would hand over the key.
+  ///
+  /// Null only on a record written before storage-key derivation existed;
+  /// `PasswordHasher.deriveStorageKey` refuses those rather than inventing a
+  /// salt, since a different salt means a different key and unreadable boxes.
+  @HiveField(9)
+  Uint8List? storageKeySalt;
+
   AccountRecord({
     required this.id,
     required this.username,
@@ -65,6 +76,7 @@ class AccountRecord extends HiveObject {
     this.lockedUntil,
     DateTime? createdAt,
     this.lastLoginAt,
+    this.storageKeySalt,
   }) : createdAt = createdAt ?? DateTime.now();
 
   /// The cost settings new records are hashed with: PBKDF2-HMAC-SHA256 at
@@ -89,6 +101,10 @@ class AccountRecord extends HiveObject {
 
   /// Length of both salts, in bytes.
   static const int saltLengthBytes = 16;
+
+  /// Length of the derived Hive storage key. Fixed by HiveAesCipher, which
+  /// takes a 256-bit key.
+  static const int storageKeyLengthBytes = 32;
 
   /// True while [lockedUntil] is still ahead of [now].
   bool isLockedAt(DateTime now) =>

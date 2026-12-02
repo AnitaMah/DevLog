@@ -101,6 +101,39 @@ abstract final class PasswordHasher {
     );
   }
 
+  /// Derives [account]'s Hive storage key from the same password, as a second
+  /// KDF call over [AccountRecord.storageKeySalt].
+  ///
+  /// Two separate calls, not one output split in half: the password hash is
+  /// written to disk, so anything derived alongside it from the same salt
+  /// would be recoverable from the record. With its own salt the key cannot be
+  /// reconstructed from anything stored - it exists only while a session is
+  /// open, which is the point of deriving it from the password at all.
+  ///
+  /// Throws [StateError] for a record with no storage salt: inventing one
+  /// would produce a key that doesn't match whatever the boxes were written
+  /// with, which reads as data loss.
+  static Future<Uint8List> deriveStorageKey(
+    AccountRecord account,
+    String password,
+  ) {
+    final salt = account.storageKeySalt;
+    if (salt == null) {
+      throw StateError(
+        'Account ${account.id} predates storage-key derivation - it has no '
+        'storageKeySalt, so no key can be derived for it.',
+      );
+    }
+    return deriveInBackground(
+      password: password,
+      salt: salt,
+      params: {
+        ...account.kdfParams,
+        'hashLengthBytes': AccountRecord.storageKeyLengthBytes,
+      },
+    );
+  }
+
   /// True when [password] reproduces [account]'s stored hash.
   ///
   /// The comparison is constant-time in the hash bytes, so a wrong password

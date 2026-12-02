@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../database/database_helper.dart';
 import '../helpers/id_generator.dart';
 import '../models/account_record.dart';
@@ -29,14 +31,29 @@ class AuthResult {
 
 /// Registration, sign-in and account maintenance over [AccountRecord]s.
 ///
-/// Holds the session - which account is signed in - but no secrets: the
-/// password is used inside a call and dropped. Deriving the storage key from
-/// it (so the Hive boxes stop depending on the keychain-held key) is step 28
-/// and not done here yet.
+/// Holds the session: which account is signed in, and the storage key derived
+/// from its password. The password itself is used inside a call and dropped;
+/// the key lives in memory only, never on disk, and goes when the session
+/// closes - that is what makes it worth more than the keychain-held key it is
+/// meant to replace.
+///
+/// Switching the content boxes over to [storageKey] - re-encrypting what is
+/// already written, with a backup and a verified read before the old copy
+/// goes - is Coder 5's step 44. Until that lands the boxes still open under
+/// the keychain key and [onStorageKeyRotated] is where the re-encryption
+/// hooks in.
 class AuthService {
-  AuthService({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+  AuthService({DateTime Function()? clock, this.onStorageKeyRotated})
+      : _clock = clock ?? DateTime.now;
 
   final DateTime Function() _clock;
+
+  /// Called when a password change produces a different storage key, with the
+  /// key the boxes were written under and the one they now need. Step 44 fills
+  /// this with the re-encryption pass; until then a password change leaves the
+  /// boxes on the old key, which is why nothing reads [storageKey] yet.
+  final Future<void> Function(Uint8List previous, Uint8List current)?
+      onStorageKeyRotated;
 
   /// Hash params used for every new or changed password. Overridable so tests
   /// don't pay for 310k iterations; production always uses the record's own
@@ -44,8 +61,14 @@ class AuthService {
   Map<String, dynamic> hashParams = AccountRecord.defaultKdfParams;
 
   String? _sessionAccountId;
+  Uint8List? _storageKey;
 
   bool get isSignedIn => _sessionAccountId != null;
+
+  /// The 32-byte AES key for the content boxes, derived from the password of
+  /// the signed-in account. Null while signed out - there is deliberately no
+  /// way to get it back without the password.
+  Uint8List? get storageKey => _storageKey;
 
   /// The signed-in account, re-read from storage so callers never hold a
   /// stale copy. Null when signed out.
@@ -78,10 +101,12 @@ class AuthService {
       kdfParams: Map<String, dynamic>.from(hashParams),
       createdAt: _clock(),
       lastLoginAt: _clock(),
+      storageKeySalt: PasswordHasher.newSalt(),
     );
     await DatabaseHelper.saveAccount(account);
 
     _sessionAccountId = account.id;
+    _storageKey = await PasswordHasher.deriveStorageKey(account, password);
     return AuthResult.success(account);
   }
 
@@ -113,14 +138,24 @@ class AuthService {
     account.failedAttempts = 0;
     account.lockedUntil = null;
     account.lastLoginAt = _clock();
+    // A record from before storage-key derivation has no salt to derive from;
+    // give it one now, on the one occasion the password is in hand.
+    account.storageKeySalt ??= PasswordHasher.newSalt();
     await DatabaseHelper.saveAccount(account);
 
     _sessionAccountId = account.id;
+    // Sequential, not concurrent with the verify above: deriving first would
+    // spend the same work again on every wrong password.
+    _storageKey = await PasswordHasher.deriveStorageKey(account, password);
     return AuthResult.success(account);
   }
 
-  /// Ends the session. Nothing is written - the record is untouched.
-  void logout() => _sessionAccountId = null;
+  /// Ends the session and drops the storage key. Nothing is written - the
+  /// record is untouched.
+  void logout() {
+    _sessionAccountId = null;
+    _storageKey = null;
+  }
 
   /// Re-hashes the signed-in account under a new password, with a new salt
   /// and the current [hashParams] (so an account hashed under older cost
@@ -147,7 +182,16 @@ class AuthService {
     account.kdfParams = Map<String, dynamic>.from(hashParams);
     account.failedAttempts = 0;
     account.lockedUntil = null;
+    account.storageKeySalt ??= PasswordHasher.newSalt();
     await DatabaseHelper.saveAccount(account);
+
+    // The storage key follows the password, so it changes here. The salt is
+    // kept so the only moving part is the password itself.
+    final previous = _storageKey;
+    _storageKey = await PasswordHasher.deriveStorageKey(account, newPassword);
+    if (previous != null && onStorageKeyRotated != null) {
+      await onStorageKeyRotated!(previous, _storageKey!);
+    }
     return AuthResult.success(account);
   }
 
@@ -168,6 +212,7 @@ class AuthService {
 
     await DatabaseHelper.deleteAccount(account.id);
     _sessionAccountId = null;
+    _storageKey = null;
     return AuthResult.success(account);
   }
 }

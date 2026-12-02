@@ -233,6 +233,104 @@ void main() {
     });
   });
 
+  group('storage key', () {
+    test('register derives a key with its own salt, not the hash salt', () async {
+      await auth.register(username: 'ada', password: 'correct horse');
+      final account = auth.currentAccount!;
+
+      expect(auth.storageKey, hasLength(AccountRecord.storageKeyLengthBytes));
+      expect(account.storageKeySalt, hasLength(AccountRecord.saltLengthBytes));
+      expect(account.storageKeySalt, isNot(account.kdfSalt));
+      expect(auth.storageKey, isNot(account.passwordHash));
+    });
+
+    test('the key is reproducible from the password alone', () async {
+      await auth.register(username: 'ada', password: 'correct horse');
+      final atRegister = auth.storageKey!;
+
+      auth.logout();
+      await auth.login(username: 'ada', password: 'correct horse');
+
+      expect(auth.storageKey, atRegister);
+    });
+
+    test('two accounts on the same password get different keys', () async {
+      await auth.register(username: 'ada', password: 'same pass');
+      final adaKey = auth.storageKey!;
+      auth.logout();
+      await auth.register(username: 'grace', password: 'same pass');
+
+      expect(auth.storageKey, isNot(adaKey));
+    });
+
+    test('nothing stored can reconstruct it', () async {
+      await auth.register(username: 'ada', password: 'correct horse');
+      final key = auth.storageKey!;
+      final stored = DatabaseHelper.getAccountByUsername('ada')!;
+
+      // The only KDF output on disk is the password hash, over a different
+      // salt - so it is not the key, and neither salt is.
+      expect(key, isNot(stored.passwordHash));
+      expect(key, isNot(stored.kdfSalt));
+      expect(key, isNot(stored.storageKeySalt));
+    });
+
+    test('logout, a wrong password and a failed delete all leave no key', () async {
+      await auth.register(username: 'ada', password: 'correct horse');
+      auth.logout();
+      expect(auth.storageKey, isNull);
+
+      await auth.login(username: 'ada', password: 'wrong');
+      expect(auth.storageKey, isNull);
+
+      await auth.login(username: 'ada', password: 'correct horse');
+      expect(auth.storageKey, isNotNull);
+      await auth.deleteAccount(password: 'wrong');
+      expect(auth.storageKey, isNotNull); // still signed in
+      await auth.deleteAccount(password: 'correct horse');
+      expect(auth.storageKey, isNull);
+    });
+
+    test('changePassword rotates the key and reports both to the hook', () async {
+      Uint8List? seenPrevious;
+      Uint8List? seenCurrent;
+      auth = AuthService(
+        clock: () => now,
+        onStorageKeyRotated: (previous, current) async {
+          seenPrevious = previous;
+          seenCurrent = current;
+        },
+      )..hashParams = _cheapParams;
+
+      await auth.register(username: 'ada', password: 'old pass');
+      final before = auth.storageKey!;
+
+      await auth.changePassword(currentPassword: 'old pass', newPassword: 'new pass');
+
+      expect(auth.storageKey, isNot(before));
+      expect(seenPrevious, before);
+      expect(seenCurrent, auth.storageKey);
+      // The salt is kept, so only the password moved.
+      expect(auth.currentAccount!.storageKeySalt, isNotNull);
+    });
+
+    test('a record from before derivation gets a salt on its next login', () async {
+      await auth.register(username: 'ada', password: 'correct horse');
+      final legacy = auth.currentAccount!..storageKeySalt = null;
+      await DatabaseHelper.saveAccount(legacy);
+      auth.logout();
+
+      expect(
+          () => PasswordHasher.deriveStorageKey(legacy, 'correct horse'),
+          throwsStateError);
+
+      await auth.login(username: 'ada', password: 'correct horse');
+
+      expect(auth.currentAccount!.storageKeySalt, isNotNull);
+      expect(auth.storageKey, hasLength(AccountRecord.storageKeyLengthBytes));
+    });
+  });
+
   group('PasswordHasher', () {
     test('is deterministic for the same password, salt and params', () async {
       final salt = PasswordHasher.newSalt();

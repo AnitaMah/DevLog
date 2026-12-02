@@ -302,6 +302,10 @@ class DatabaseHelper {
 
   // --- Accounts ---
   //
+  // This box stays on the keychain-held key even once the content boxes move
+  // to the password-derived one (step 44): the salt and params needed to
+  // derive that key are read from here, before any password has been checked.
+  //
   // Credentials only, keyed by [AccountRecord.id]. Deliberately left out of
   // [exportData] and [clearAllData]: a backup file must not carry password
   // hashes, and wiping the content must not lock the user out. Storage only -
