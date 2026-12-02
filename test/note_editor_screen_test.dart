@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
+import 'package:dev_log/components/app_icon_button.dart';
 import 'package:dev_log/database/database_helper.dart';
 import 'package:dev_log/models/module.dart';
 import 'package:dev_log/models/note.dart';
@@ -17,6 +18,12 @@ import 'package:dev_log/screens/note_editor_screen.dart';
 
 void main() {
   late Directory tempDir;
+
+  // The editor's toolbar buttons are [AppIconButton]s wrapping an SVG asset,
+  // not Material [Icon]s, so they're addressed by the icon name they were
+  // built with rather than by an [IconData].
+  Finder appIconButton(String icon) => find.byWidgetPredicate(
+      (widget) => widget is AppIconButton && widget.icon == icon);
 
   setUp(() async {
     tempDir = await Directory.systemTemp.createTemp('note_editor_test');
@@ -61,7 +68,7 @@ void main() {
 
     await tester.enterText(find.widgetWithText(TextField, 'Note title'), 'My New Note');
     await tester.runAsync(() async {
-      await tester.tap(find.byIcon(Icons.check));
+      await tester.tap(appIconButton('check'));
       await tester.pumpAndSettle();
     });
 
@@ -87,7 +94,7 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, '+ add tag'), 'flutter');
     // Deliberately not pressing Enter - go straight to save.
     await tester.runAsync(() async {
-      await tester.tap(find.byIcon(Icons.check));
+      await tester.tap(appIconButton('check'));
       await tester.pumpAndSettle();
     });
 
@@ -180,12 +187,12 @@ void main() {
       // Past the 800ms checkpoint-grouping window - commits one step.
       await tester.pump(const Duration(milliseconds: 900));
 
-      await tester.tap(find.byIcon(Icons.undo));
+      await tester.tap(appIconButton('undo'));
       await tester.pump();
 
       expect(tester.widget<TextField>(titleField).controller!.text, isEmpty);
 
-      await tester.tap(find.byIcon(Icons.redo));
+      await tester.tap(appIconButton('redo'));
       await tester.pump();
 
       expect(tester.widget<TextField>(titleField).controller!.text, 'Hel');
@@ -207,11 +214,11 @@ void main() {
 
       expect(find.text('flutter'), findsOneWidget);
 
-      await tester.tap(find.byIcon(Icons.undo));
+      await tester.tap(appIconButton('undo'));
       await tester.pump();
       expect(find.text('flutter'), findsNothing);
 
-      await tester.tap(find.byIcon(Icons.redo));
+      await tester.tap(appIconButton('redo'));
       await tester.pump();
       expect(find.text('flutter'), findsOneWidget);
 
@@ -226,23 +233,23 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      IconButton iconButton(IconData icon) =>
-          tester.widget<IconButton>(find.widgetWithIcon(IconButton, icon));
+      VoidCallback? onPressed(String icon) =>
+          tester.widget<AppIconButton>(appIconButton(icon)).onPressed;
 
-      expect(iconButton(Icons.undo).onPressed, isNull);
-      expect(iconButton(Icons.redo).onPressed, isNull);
+      expect(onPressed('undo'), isNull);
+      expect(onPressed('redo'), isNull);
 
       await tester.enterText(find.widgetWithText(TextField, 'Note title'), 'Hello');
       await tester.pump(const Duration(milliseconds: 900));
 
-      expect(iconButton(Icons.undo).onPressed, isNotNull);
-      expect(iconButton(Icons.redo).onPressed, isNull);
+      expect(onPressed('undo'), isNotNull);
+      expect(onPressed('redo'), isNull);
 
-      await tester.tap(find.byIcon(Icons.undo));
+      await tester.tap(appIconButton('undo'));
       await tester.pump();
 
-      expect(iconButton(Icons.undo).onPressed, isNull);
-      expect(iconButton(Icons.redo).onPressed, isNotNull);
+      expect(onPressed('undo'), isNull);
+      expect(onPressed('redo'), isNotNull);
 
       // Dispose the screen now, cancelling its pending autosave timer -
       // otherwise it's still armed (real, 2s) when the test ends.
