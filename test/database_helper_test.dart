@@ -706,7 +706,7 @@ void main() {
       expect(stored.username, 'ada');
       expect(stored.kdfSalt, hasLength(AccountRecord.saltLengthBytes));
       expect(stored.passwordHash, hasLength(32));
-      expect(stored.kdfParams['algorithm'], 'argon2id');
+      expect(stored.kdfParams['algorithm'], 'pbkdf2-hmac-sha256');
       expect(stored.failedAttempts, 3);
       expect(stored.lockedUntil, locked);
       expect(stored.createdAt, isNotNull);

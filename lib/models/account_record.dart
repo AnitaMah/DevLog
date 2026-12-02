@@ -67,20 +67,23 @@ class AccountRecord extends HiveObject {
     this.lastLoginAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
-  /// The cost settings new records are hashed with. Argon2id numbers follow
-  /// OWASP's minimum (19 MiB, 2 passes, 1 lane); the PBKDF2 fallback count is
-  /// there for platforms without an Argon2 binding.
+  /// The cost settings new records are hashed with: PBKDF2-HMAC-SHA256 at
+  /// OWASP's recommended iteration count. Argon2id is the preferred algorithm
+  /// and its parameters are below, but it needs a native binding this build
+  /// doesn't have - see `PasswordHasher`.
   static const Map<String, dynamic> defaultKdfParams = {
+    'algorithm': 'pbkdf2-hmac-sha256',
+    'iterations': 310000,
+    'hashLengthBytes': 32,
+  };
+
+  /// OWASP's Argon2id minimum (19 MiB, 2 passes, 1 lane), kept here so that
+  /// adding a binding later is a one-line change to [defaultKdfParams].
+  static const Map<String, dynamic> argon2idKdfParams = {
     'algorithm': 'argon2id',
     'memoryKiB': 19456,
     'iterations': 2,
     'parallelism': 1,
-    'hashLengthBytes': 32,
-  };
-
-  static const Map<String, dynamic> pbkdf2KdfParams = {
-    'algorithm': 'pbkdf2-hmac-sha256',
-    'iterations': 310000,
     'hashLengthBytes': 32,
   };
 
