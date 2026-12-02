@@ -46,9 +46,14 @@ void main() {
     await Hive.openBox<Note>('notes');
     await Hive.openBox('noteDrafts');
     await Hive.openBox<AccountRecord>('accounts');
+
+    // Every read/write below goes through an owner filter now (steps 42/43)
+    // - a single stand-in session, same as AuthService would set on sign-in.
+    DatabaseHelper.activeOwnerId = 'test-owner';
   });
 
   tearDown(() async {
+    DatabaseHelper.activeOwnerId = null;
     resetAutoBackupDir();
     await Hive.deleteFromDisk();
     if (await tempDir.exists()) {
@@ -768,6 +773,125 @@ void main() {
 
       expect(DatabaseHelper.getAllAccounts().map((a) => a.id), ['a2']);
       expect(DatabaseHelper.hasAnyAccount, isTrue);
+    });
+  });
+
+  group('Ownership (steps 42-44)', () {
+    test('addModule and addNote stamp ownerId from the active session', () async {
+      final module = Module(id: 'm1', title: 'Git');
+      await DatabaseHelper.addModule(module);
+      final note = await DatabaseHelper.addNote('m1', title: 'Rebase');
+
+      expect(module.ownerId, 'test-owner');
+      expect(note.ownerId, 'test-owner');
+    });
+
+    test('every read throws without an active session instead of going empty', () async {
+      await DatabaseHelper.addModule(Module(id: 'm1', title: 'Git'));
+      DatabaseHelper.activeOwnerId = null;
+
+      expect(() => DatabaseHelper.getAllModules(), throwsStateError);
+      expect(() => DatabaseHelper.getAllNotes(), throwsStateError);
+      expect(() => DatabaseHelper.getRootModules(), throwsStateError);
+      expect(() => DatabaseHelper.getRecentActivity(), throwsStateError);
+    });
+
+    test('reads only see the active owner\'s own content', () async {
+      DatabaseHelper.activeOwnerId = 'owner-a';
+      await DatabaseHelper.addModule(Module(id: 'a1', title: 'Owner A module'));
+      await DatabaseHelper.addNote('a1', title: 'Owner A note');
+
+      DatabaseHelper.activeOwnerId = 'owner-b';
+      await DatabaseHelper.addModule(Module(id: 'b1', title: 'Owner B module'));
+
+      expect(DatabaseHelper.getAllModules().map((m) => m.id), ['b1']);
+      expect(DatabaseHelper.getAllNotes(), isEmpty);
+
+      DatabaseHelper.activeOwnerId = 'owner-a';
+      expect(DatabaseHelper.getAllModules().map((m) => m.id), ['a1']);
+      expect(DatabaseHelper.getAllNotes().map((n) => n.title), ['Owner A note']);
+    });
+
+    test('a legacy record with no owner is visible to whoever is signed in', () async {
+      // Simulates data imported before ownerId existed - the import pipeline
+      // builds Module/Note straight from the file, never through addModule.
+      await DatabaseHelper.importDataFromJson('''
+      {
+        "version": 1, "exportedAt": "2024-01-01T00:00:00.000",
+        "modules": [{"id": "legacy", "title": "Legacy module", "parentId": null}],
+        "notes": []
+      }
+      ''');
+
+      DatabaseHelper.activeOwnerId = 'whoever-is-signed-in';
+      expect(DatabaseHelper.getAllModules().map((m) => m.id), ['legacy']);
+    });
+
+    test('claimOrphanedContent attaches an owner only to ownerless records', () async {
+      await DatabaseHelper.importDataFromJson('''
+      {
+        "version": 1, "exportedAt": "2024-01-01T00:00:00.000",
+        "modules": [{"id": "legacy", "title": "Legacy module", "parentId": null}],
+        "notes": []
+      }
+      ''');
+      await DatabaseHelper.addModule(Module(id: 'owned', title: 'Already owned'));
+
+      await DatabaseHelper.claimOrphanedContent('new-account');
+
+      DatabaseHelper.activeOwnerId = 'new-account';
+      expect(DatabaseHelper.getAllModules().firstWhere((m) => m.id == 'legacy').ownerId,
+          'new-account');
+
+      DatabaseHelper.activeOwnerId = 'test-owner';
+      expect(DatabaseHelper.getAllModules().firstWhere((m) => m.id == 'owned').ownerId,
+          'test-owner'); // untouched - it already had an owner
+    });
+
+    test('deleteContentForOwner removes only that owner\'s modules and notes', () async {
+      DatabaseHelper.activeOwnerId = 'owner-a';
+      await DatabaseHelper.addModule(Module(id: 'a1', title: 'Owner A module'));
+      await DatabaseHelper.addNote('a1', title: 'Owner A note');
+
+      DatabaseHelper.activeOwnerId = 'owner-b';
+      await DatabaseHelper.addModule(Module(id: 'b1', title: 'Owner B module'));
+
+      await DatabaseHelper.deleteContentForOwner('owner-a');
+
+      expect(DatabaseHelper.getAllModules().map((m) => m.id), ['b1']);
+
+      DatabaseHelper.activeOwnerId = 'owner-a';
+      expect(DatabaseHelper.getAllModules(), isEmpty);
+      expect(DatabaseHelper.getAllNotes(), isEmpty);
+    });
+
+    test('migrateContentEncryptionKey backs up, re-encrypts, and keeps data readable',
+        () async {
+      await DatabaseHelper.addModule(Module(id: 'm1', title: 'Secrets'));
+      await DatabaseHelper.addNote('m1', title: 'n1', content: 'do not lose me');
+
+      final newKey = Uint8List.fromList(List.generate(32, (i) => i));
+      await DatabaseHelper.migrateContentEncryptionKey(newKey);
+
+      expect(DatabaseHelper.getAllModules().map((m) => m.id), ['m1']);
+      expect(DatabaseHelper.getAllNotes().first.content, 'do not lose me');
+
+      final backups = await listAutoBackups();
+      expect(backups.any((f) => f.path.contains('key-migration')), isTrue);
+    });
+
+    test('migrateContentEncryptionKey is a no-op when the content boxes are not open',
+        () async {
+      await Hive.box<Module>('modules').close();
+      await Hive.box<Note>('notes').close();
+
+      // Would throw trying to read a closed box if this didn't bail out early.
+      await DatabaseHelper.migrateContentEncryptionKey(
+        Uint8List.fromList(List.generate(32, (i) => i)),
+      );
+
+      await Hive.openBox<Module>('modules');
+      await Hive.openBox<Note>('notes');
     });
   });
 }

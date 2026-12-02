@@ -65,8 +65,9 @@ class AuthResult {
 ///
 /// Switching the content boxes over to [storageKey] - re-encrypting what is
 /// already written, with a backup and a verified read before the old copy
-/// goes - is still Coder 5's step 44. It is now a one-time migration, not
-/// something a password change can trigger.
+/// goes - happens once, the first time an account signs in
+/// ([DatabaseHelper.migrateContentEncryptionKey], step 44). It is a one-time
+/// migration, not something a password change can trigger.
 class AuthService {
   AuthService({
     DateTime Function()? clock,
@@ -144,8 +145,12 @@ class AuthService {
     await _attachRecoveryCode(account, masterKey, code);
     await DatabaseHelper.saveAccount(account);
 
-    _sessionAccountId = account.id;
-    _storageKey = masterKey;
+    // The very first account on a device inherits whatever modules/notes
+    // already exist there (step 42) - content written before accounts
+    // existed has no owner otherwise. A second account never reaches this:
+    // by the time it registers, nothing ownerless is left to claim.
+    final isFirstAccount = DatabaseHelper.accountCount == 1;
+    await _openSession(account, masterKey, claimOrphans: isFirstAccount);
     return AuthResult.success(account, recoveryCode: code);
   }
 
@@ -245,8 +250,7 @@ class AuthService {
     await _attachRecoveryCode(account, masterKey, code);
     await DatabaseHelper.saveAccount(account);
 
-    _sessionAccountId = account.id;
-    _storageKey = masterKey;
+    await _openSession(account, masterKey);
     return AuthResult.success(account, recoveryCode: code);
   }
 
@@ -328,8 +332,7 @@ class AuthService {
       return const AuthResult.failed(AuthFailure.wrongCredentials);
     }
 
-    _sessionAccountId = account.id;
-    _storageKey = masterKey;
+    await _openSession(account, masterKey);
     return AuthResult.success(account);
   }
 
@@ -338,6 +341,31 @@ class AuthService {
   void logout() {
     _sessionAccountId = null;
     _storageKey = null;
+    DatabaseHelper.activeOwnerId = null;
+  }
+
+  /// Opens the session for [account] with its unwrapped [masterKey]: marks
+  /// it signed in, points [DatabaseHelper] at its data (step 42/43), claims
+  /// any ownerless legacy content when [claimOrphans] is set, and - the
+  /// first time this account signs in - re-encrypts the content boxes under
+  /// [masterKey] (step 44).
+  Future<void> _openSession(
+    AccountRecord account,
+    Uint8List masterKey, {
+    bool claimOrphans = false,
+  }) async {
+    _sessionAccountId = account.id;
+    _storageKey = masterKey;
+    DatabaseHelper.activeOwnerId = account.id;
+
+    if (claimOrphans) {
+      await DatabaseHelper.claimOrphanedContent(account.id);
+    }
+    if (account.contentKeyMigratedAt == null && DatabaseHelper.contentBoxesOpen) {
+      await DatabaseHelper.migrateContentEncryptionKey(masterKey);
+      account.contentKeyMigratedAt = _clock();
+      await DatabaseHelper.saveAccount(account);
+    }
   }
 
   /// Re-hashes the signed-in account under a new password, with a new salt
@@ -390,14 +418,9 @@ class AuthService {
     return AuthResult.success(account);
   }
 
-  /// Deletes the signed-in account's credentials after re-checking its
-  /// password, then signs out.
-  ///
-  /// Only the credential record goes. The account's modules and notes are
-  /// removed with the owner filtering in Coder 5's steps 42-44 - until
-  /// `ownerId` exists there is nothing here to tell one account's content
-  /// from another's, and deleting everything would take a second account's
-  /// data with it.
+  /// Deletes the signed-in account's credentials and its modules/notes
+  /// (by `ownerId`, so another account's content is untouched) after
+  /// re-checking its password, then signs out.
   Future<AuthResult> deleteAccount({required String password}) async {
     final account = currentAccount;
     if (account == null) return const AuthResult.failed(AuthFailure.notSignedIn);
@@ -405,9 +428,11 @@ class AuthService {
       return const AuthResult.failed(AuthFailure.wrongCredentials);
     }
 
+    await DatabaseHelper.deleteContentForOwner(account.id);
     await DatabaseHelper.deleteAccount(account.id);
     _sessionAccountId = null;
     _storageKey = null;
+    DatabaseHelper.activeOwnerId = null;
     return AuthResult.success(account);
   }
 }

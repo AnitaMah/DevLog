@@ -30,13 +30,14 @@ class ModuleAdapter extends TypeAdapter<Module> {
       tasks:
           fields[11] == null ? [] : (fields[11] as List?)?.cast<ProjectTask>(),
       updatedAt: fields[12] as DateTime?,
+      ownerId: fields[13] as String?,
     );
   }
 
   @override
   void write(BinaryWriter writer, Module obj) {
     writer
-      ..writeByte(12)
+      ..writeByte(13)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -60,7 +61,9 @@ class ModuleAdapter extends TypeAdapter<Module> {
       ..writeByte(11)
       ..write(obj.tasks)
       ..writeByte(12)
-      ..write(obj.updatedAt);
+      ..write(obj.updatedAt)
+      ..writeByte(13)
+      ..write(obj.ownerId);
   }
 
   @override

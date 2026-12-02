@@ -18,7 +18,11 @@ import 'package:dev_log/core/lockout_policy.dart';
 import 'package:dev_log/core/password_hasher.dart';
 import 'package:dev_log/core/recovery_code.dart';
 import 'package:dev_log/database/database_helper.dart';
+import 'package:dev_log/helpers/auto_backup.dart';
 import 'package:dev_log/models/account_record.dart';
+import 'package:dev_log/models/module.dart';
+import 'package:dev_log/models/note.dart';
+import 'package:dev_log/models/user_model.dart';
 
 const _cheapParams = {
   'algorithm': 'pbkdf2-hmac-sha256',
@@ -652,6 +656,99 @@ void main() {
       expect(codes.first, matches(RegExp(r'^([0-9A-Z]{4}-){7}[0-9A-Z]{4}$')));
       expect(RecoveryCode.normalize(codes.first), hasLength(32));
       expect(RecoveryCode.looksValid('not a code'), isFalse);
+    });
+  });
+
+  group('ownership and content-key migration (steps 42-44)', () {
+    late Directory backupDir;
+
+    setUp(() async {
+      if (!Hive.isAdapterRegistered(0)) Hive.registerAdapter(ModuleAdapter());
+      if (!Hive.isAdapterRegistered(1)) Hive.registerAdapter(UserModelAdapter());
+      if (!Hive.isAdapterRegistered(2)) Hive.registerAdapter(NoteAdapter());
+      await Hive.openBox<Module>('modules');
+      await Hive.openBox<Note>('notes');
+      // exportBackupData (part of migrateContentEncryptionKey's backup)
+      // reads the user profile box too.
+      await Hive.openBox<UserModel>('userBox');
+
+      // migrateContentEncryptionKey backs up through writeAutoBackup, which
+      // defaults to path_provider - unavailable here.
+      backupDir = Directory('${tempDir.path}/auto_backups');
+      autoBackupDir = () async => backupDir;
+    });
+
+    tearDown(() {
+      resetAutoBackupDir();
+      DatabaseHelper.activeOwnerId = null;
+    });
+
+    test('register points DatabaseHelper at the new account', () async {
+      final result = await auth.register(username: 'ada', password: 'correct horse');
+
+      expect(DatabaseHelper.activeOwnerId, result.account!.id);
+    });
+
+    test('register re-encrypts the content boxes under the master key once', () async {
+      await auth.register(username: 'ada', password: 'correct horse');
+
+      expect(auth.currentAccount!.contentKeyMigratedAt, isNotNull);
+      Future<int> migrationBackupCount() async =>
+          (await listAutoBackups()).where((f) => f.path.contains('key-migration')).length;
+      expect(await migrationBackupCount(), 1);
+
+      // A second sign-in doesn't migrate again - nothing left to back up for
+      // it to do over.
+      auth.logout();
+      await auth.login(username: 'ada', password: 'correct horse');
+      expect(await migrationBackupCount(), 1);
+    });
+
+    test('the first account to register claims pre-existing ownerless content', () async {
+      // Simulates data written before accounts existed at all.
+      DatabaseHelper.activeOwnerId = 'placeholder';
+      final legacy = Module(id: 'legacy', title: 'Old module');
+      await DatabaseHelper.addModule(legacy);
+      legacy.ownerId = null;
+      await legacy.save();
+      DatabaseHelper.activeOwnerId = null;
+
+      final result = await auth.register(username: 'ada', password: 'correct horse');
+
+      expect(DatabaseHelper.getAllModules().map((m) => m.id), contains('legacy'));
+      expect(
+          DatabaseHelper.getAllModules().firstWhere((m) => m.id == 'legacy').ownerId,
+          result.account!.id);
+    });
+
+    test('logout clears the active owner, a later login sets it again', () async {
+      await auth.register(username: 'ada', password: 'correct horse');
+      auth.logout();
+
+      expect(DatabaseHelper.activeOwnerId, isNull);
+
+      await auth.login(username: 'ada', password: 'correct horse');
+      expect(DatabaseHelper.activeOwnerId, isNotNull);
+    });
+
+    test('deleteAccount removes that account\'s modules and notes, but not another\'s',
+        () async {
+      await auth.register(username: 'ada', password: 'correct horse');
+      await DatabaseHelper.addModule(Module(id: 'ada-m1', title: 'Ada module'));
+      auth.logout();
+
+      await auth.register(username: 'grace', password: 'correct horse');
+      await DatabaseHelper.addModule(Module(id: 'grace-m1', title: 'Grace module'));
+      auth.logout();
+
+      await auth.login(username: 'ada', password: 'correct horse');
+      await auth.deleteAccount(password: 'correct horse');
+      expect(DatabaseHelper.activeOwnerId, isNull);
+
+      await auth.login(username: 'grace', password: 'correct horse');
+      final graceModules = DatabaseHelper.getAllModules().map((m) => m.id);
+      expect(graceModules, contains('grace-m1'));
+      expect(graceModules, isNot(contains('ada-m1')));
     });
   });
 

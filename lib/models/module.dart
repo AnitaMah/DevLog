@@ -53,6 +53,14 @@ class Module extends HiveObject {
   @HiveField(12)
   DateTime? updatedAt;
 
+  /// The account this module belongs to, filled from the signed-in session
+  /// when the module is created (see `DatabaseHelper.addModule`). Null for
+  /// a module written before accounts existed, or by a direct import - such
+  /// a record is treated as belonging to whichever account is signed in
+  /// until something claims it (see `DatabaseHelper.claimOrphanedContent`).
+  @HiveField(13)
+  String? ownerId;
+
   Module({
     required this.id,
     required this.title,
@@ -66,6 +74,7 @@ class Module extends HiveObject {
     this.deadline,
     List<ProjectTask>? tasks,
     this.updatedAt,
+    this.ownerId,
   }) : tasks = tasks ?? [];
 
   /// Percentage of [tasks] marked done, or null when there are no tasks

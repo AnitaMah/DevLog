@@ -88,6 +88,13 @@ class AccountRecord extends HiveObject {
   @HiveField(13)
   DateTime? recoveryCodeConfirmedAt;
 
+  /// When this account's content boxes (modules, notes) were re-encrypted
+  /// under its own master key, replacing the keychain-held key they were
+  /// opened with (step 44). Null until that migration has run once; checked
+  /// by [AuthService] so it only runs the one time.
+  @HiveField(14)
+  DateTime? contentKeyMigratedAt;
+
   AccountRecord({
     required this.id,
     required this.username,
@@ -103,6 +110,7 @@ class AccountRecord extends HiveObject {
     this.recoveryCodeSalt,
     this.recoveryWrappedMasterKey,
     this.recoveryCodeConfirmedAt,
+    this.contentKeyMigratedAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
   /// The cost settings new records are hashed with: PBKDF2-HMAC-SHA256 at

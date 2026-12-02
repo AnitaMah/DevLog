@@ -37,6 +37,14 @@ class Note extends HiveObject {
   @HiveField(8)
   final List<NoteAttachment> attachments;
 
+  /// The account this note belongs to, filled from the signed-in session
+  /// when the note is created (see `DatabaseHelper.addNote`). Null for a
+  /// note written before accounts existed, or by a direct import - such a
+  /// record is treated as belonging to whichever account is signed in until
+  /// something claims it (see `DatabaseHelper.claimOrphanedContent`).
+  @HiveField(9)
+  String? ownerId;
+
   Note({
     required this.id,
     required this.moduleId,
@@ -47,6 +55,7 @@ class Note extends HiveObject {
     List<String>? tags,
     this.aiSource,
     List<NoteAttachment>? attachments,
+    this.ownerId,
   })  : createdAt = createdAt ?? DateTime.now(),
         updatedAt = updatedAt ?? DateTime.now(),
         tags = tags ?? [],

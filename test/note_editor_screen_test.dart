@@ -38,10 +38,15 @@ void main() {
     await Hive.openBox<Note>('notes');
     await Hive.openBox('noteDrafts');
 
+    // Every read/write below goes through an owner filter now (steps 42/43)
+    // - a single stand-in session, same as AuthService would set on sign-in.
+    DatabaseHelper.activeOwnerId = 'test-owner';
+
     await DatabaseHelper.addModule(Module(id: 'm1', title: 'Test Module'));
   });
 
   tearDown(() async {
+    DatabaseHelper.activeOwnerId = null;
     await Hive.deleteFromDisk();
     if (await tempDir.exists()) {
       await tempDir.delete(recursive: true);
