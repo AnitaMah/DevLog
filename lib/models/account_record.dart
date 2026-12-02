@@ -55,16 +55,38 @@ class AccountRecord extends HiveObject {
   @HiveField(8)
   DateTime? lastLoginAt;
 
-  /// Salt for the second KDF call, the one that derives the Hive storage key
-  /// from the same password. Never [kdfSalt]: with a shared salt the stored
-  /// [passwordHash] and the encryption key would be the same derivation, so
-  /// reading the record would hand over the key.
+  /// Salt for the second KDF call, the one that turns the same password into
+  /// the material that wraps [wrappedMasterKey]. Never [kdfSalt]: with a
+  /// shared salt the stored [passwordHash] and the wrapping material would be
+  /// the same derivation, so reading the record would hand over the key.
   ///
-  /// Null only on a record written before storage-key derivation existed;
-  /// `PasswordHasher.deriveStorageKey` refuses those rather than inventing a
-  /// salt, since a different salt means a different key and unreadable boxes.
+  /// Null only on a record written before key wrapping existed.
   @HiveField(9)
   Uint8List? storageKeySalt;
+
+  /// The box encryption key, XOR-wrapped under the password-derived material
+  /// and followed by its MAC (see `KeyWrap`). The key itself is random and
+  /// fixed for the life of the account - the password only unlocks it, which
+  /// is what lets a password change, or a recovery code, leave the encrypted
+  /// boxes readable.
+  @HiveField(10)
+  Uint8List? wrappedMasterKey;
+
+  /// Salt for the KDF call over the recovery code.
+  @HiveField(11)
+  Uint8List? recoveryCodeSalt;
+
+  /// The same master key, wrapped a second time under the recovery code.
+  /// This is the only copy reachable without the password; losing both the
+  /// password and the code means the data is gone, by design.
+  @HiveField(12)
+  Uint8List? recoveryWrappedMasterKey;
+
+  /// When the user confirmed they had written the recovery code down. Null
+  /// means the code was issued but never acknowledged - registration isn't
+  /// finished until this is set.
+  @HiveField(13)
+  DateTime? recoveryCodeConfirmedAt;
 
   AccountRecord({
     required this.id,
@@ -77,6 +99,10 @@ class AccountRecord extends HiveObject {
     DateTime? createdAt,
     this.lastLoginAt,
     this.storageKeySalt,
+    this.wrappedMasterKey,
+    this.recoveryCodeSalt,
+    this.recoveryWrappedMasterKey,
+    this.recoveryCodeConfirmedAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
   /// The cost settings new records are hashed with: PBKDF2-HMAC-SHA256 at
@@ -102,9 +128,13 @@ class AccountRecord extends HiveObject {
   /// Length of both salts, in bytes.
   static const int saltLengthBytes = 16;
 
-  /// Length of the derived Hive storage key. Fixed by HiveAesCipher, which
-  /// takes a 256-bit key.
+  /// Length of the master key the boxes are encrypted with. Fixed by
+  /// HiveAesCipher, which takes a 256-bit key.
   static const int storageKeyLengthBytes = 32;
+
+  /// True once a recovery code has been issued and acknowledged.
+  bool get hasConfirmedRecoveryCode =>
+      recoveryWrappedMasterKey != null && recoveryCodeConfirmedAt != null;
 
   /// True while [lockedUntil] is still ahead of [now].
   bool isLockedAt(DateTime now) =>

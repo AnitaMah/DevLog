@@ -3,7 +3,9 @@ import 'dart:typed_data';
 import '../database/database_helper.dart';
 import '../helpers/id_generator.dart';
 import '../models/account_record.dart';
+import 'key_wrap.dart';
 import 'password_hasher.dart';
+import 'recovery_code.dart';
 
 /// Why an auth call didn't go through. Deliberately coarse on the login path:
 /// an unknown username and a wrong password both report [wrongCredentials],
@@ -16,44 +18,52 @@ enum AuthFailure {
   accountLocked,
   notSignedIn,
   passwordUnchanged,
+  recoveryCodeMalformed,
+  recoveryCodeWrong,
+  noRecoveryCode,
 }
 
 /// The outcome of an auth call: an account on success, a reason on failure.
 class AuthResult {
-  const AuthResult.success(this.account) : failure = null;
-  const AuthResult.failed(this.failure) : account = null;
+  const AuthResult.success(this.account, {this.recoveryCode}) : failure = null;
+  const AuthResult.failed(this.failure)
+      : account = null,
+        recoveryCode = null;
 
   final AccountRecord? account;
   final AuthFailure? failure;
+
+  /// Set only by [AuthService.register] and [AuthService.resetRecoveryCode]:
+  /// the plaintext recovery code, the one time it is ever available. It is not
+  /// stored anywhere in recoverable form, so a caller that drops it without
+  /// showing it to the user has thrown it away.
+  final String? recoveryCode;
 
   bool get ok => failure == null;
 }
 
 /// Registration, sign-in and account maintenance over [AccountRecord]s.
 ///
-/// Holds the session: which account is signed in, and the storage key derived
-/// from its password. The password itself is used inside a call and dropped;
-/// the key lives in memory only, never on disk, and goes when the session
-/// closes - that is what makes it worth more than the keychain-held key it is
-/// meant to replace.
+/// Holds the session: which account is signed in, and that account's master
+/// key - the key the content boxes are encrypted with. The password itself is
+/// used inside a call and dropped; the master key lives in memory only and
+/// goes when the session closes, which is what makes it worth more than the
+/// keychain-held key it is meant to replace.
+///
+/// The master key is random and fixed for the life of the account. The
+/// password doesn't produce it, it only unwraps it, and the recovery code
+/// unwraps the same key a second way. That is what makes a forgotten password
+/// survivable: a reset re-wraps the key it already had instead of changing
+/// what the boxes were written under.
 ///
 /// Switching the content boxes over to [storageKey] - re-encrypting what is
 /// already written, with a backup and a verified read before the old copy
-/// goes - is Coder 5's step 44. Until that lands the boxes still open under
-/// the keychain key and [onStorageKeyRotated] is where the re-encryption
-/// hooks in.
+/// goes - is still Coder 5's step 44. It is now a one-time migration, not
+/// something a password change can trigger.
 class AuthService {
-  AuthService({DateTime Function()? clock, this.onStorageKeyRotated})
-      : _clock = clock ?? DateTime.now;
+  AuthService({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
 
   final DateTime Function() _clock;
-
-  /// Called when a password change produces a different storage key, with the
-  /// key the boxes were written under and the one they now need. Step 44 fills
-  /// this with the re-encryption pass; until then a password change leaves the
-  /// boxes on the old key, which is why nothing reads [storageKey] yet.
-  final Future<void> Function(Uint8List previous, Uint8List current)?
-      onStorageKeyRotated;
 
   /// Hash params used for every new or changed password. Overridable so tests
   /// don't pay for 310k iterations; production always uses the record's own
@@ -65,9 +75,9 @@ class AuthService {
 
   bool get isSignedIn => _sessionAccountId != null;
 
-  /// The 32-byte AES key for the content boxes, derived from the password of
+  /// The 32-byte AES key the content boxes are encrypted with, unwrapped from
   /// the signed-in account. Null while signed out - there is deliberately no
-  /// way to get it back without the password.
+  /// way to get it back without the password or the recovery code.
   Uint8List? get storageKey => _storageKey;
 
   /// The signed-in account, re-read from storage so callers never hold a
@@ -77,7 +87,13 @@ class AuthService {
     return id == null ? null : DatabaseHelper.getAccountById(id);
   }
 
-  /// Creates an account and signs it in. Fails if [username] is taken.
+  /// Creates an account, signs it in, and issues its recovery code.
+  ///
+  /// The returned [AuthResult.recoveryCode] is the only time that code is
+  /// readable - show it, then call [confirmRecoveryCodeSaved] once the user
+  /// says they have it. Until they do,
+  /// [requiresRecoveryCodeConfirmation] stays true and registration is not
+  /// finished.
   ///
   /// Only emptiness is checked here - the strength policy (length, common
   /// passwords, meter) lives with the registration screen, step 34.
@@ -103,11 +119,140 @@ class AuthService {
       lastLoginAt: _clock(),
       storageKeySalt: PasswordHasher.newSalt(),
     );
+
+    // One random key, wrapped twice: once under the password, once under the
+    // recovery code. Neither wrap can be read without its own secret.
+    final masterKey = KeyWrap.newMasterKey();
+    account.wrappedMasterKey = KeyWrap.wrap(
+      masterKey,
+      await PasswordHasher.deriveWrappingMaterial(account, password),
+    );
+    final code = RecoveryCode.generate();
+    await _attachRecoveryCode(account, masterKey, code);
     await DatabaseHelper.saveAccount(account);
 
     _sessionAccountId = account.id;
-    _storageKey = await PasswordHasher.deriveStorageKey(account, password);
+    _storageKey = masterKey;
+    return AuthResult.success(account, recoveryCode: code);
+  }
+
+  /// True while the signed-in account has a recovery code the user hasn't
+  /// acknowledged. The registration flow should not let them past this.
+  bool get requiresRecoveryCodeConfirmation {
+    final account = currentAccount;
+    return account != null && !account.hasConfirmedRecoveryCode;
+  }
+
+  /// Records that the user confirmed they saved the code. Nothing about the
+  /// code itself changes - this is the acknowledgement, not the code.
+  Future<AuthResult> confirmRecoveryCodeSaved() async {
+    final account = currentAccount;
+    if (account == null) return const AuthResult.failed(AuthFailure.notSignedIn);
+    if (account.recoveryWrappedMasterKey == null) {
+      return const AuthResult.failed(AuthFailure.noRecoveryCode);
+    }
+
+    account.recoveryCodeConfirmedAt = _clock();
+    await DatabaseHelper.saveAccount(account);
     return AuthResult.success(account);
+  }
+
+  /// Issues a fresh code for the signed-in account, invalidating the old one.
+  /// Needs the password, since it re-wraps the master key.
+  Future<AuthResult> resetRecoveryCode({required String password}) async {
+    final account = currentAccount;
+    if (account == null) return const AuthResult.failed(AuthFailure.notSignedIn);
+    if (!await PasswordHasher.verify(account, password)) {
+      return const AuthResult.failed(AuthFailure.wrongCredentials);
+    }
+
+    final masterKey = KeyWrap.unwrap(
+      account.wrappedMasterKey!,
+      await PasswordHasher.deriveWrappingMaterial(account, password),
+    );
+    if (masterKey == null) {
+      return const AuthResult.failed(AuthFailure.wrongCredentials);
+    }
+
+    final code = RecoveryCode.generate();
+    account.recoveryCodeConfirmedAt = null;
+    await _attachRecoveryCode(account, masterKey, code);
+    await DatabaseHelper.saveAccount(account);
+    return AuthResult.success(account, recoveryCode: code);
+  }
+
+  /// Resets the password using the recovery code, keeping the data readable:
+  /// the code unwraps the master key, the new password wraps the same key
+  /// again. Signs the account in and issues a new code, since the old one is
+  /// spent.
+  Future<AuthResult> resetPasswordWithRecoveryCode({
+    required String username,
+    required String recoveryCode,
+    required String newPassword,
+  }) async {
+    if (newPassword.isEmpty) {
+      return const AuthResult.failed(AuthFailure.passwordEmpty);
+    }
+    if (!RecoveryCode.looksValid(recoveryCode)) {
+      return const AuthResult.failed(AuthFailure.recoveryCodeMalformed);
+    }
+
+    final account = DatabaseHelper.getAccountByUsername(username);
+    if (account == null || account.recoveryWrappedMasterKey == null) {
+      return const AuthResult.failed(AuthFailure.recoveryCodeWrong);
+    }
+
+    final masterKey = KeyWrap.unwrap(
+      account.recoveryWrappedMasterKey!,
+      await PasswordHasher.deriveMaterialFrom(
+        secret: RecoveryCode.normalize(recoveryCode),
+        salt: account.recoveryCodeSalt!,
+        params: account.kdfParams,
+      ),
+    );
+    if (masterKey == null) {
+      return const AuthResult.failed(AuthFailure.recoveryCodeWrong);
+    }
+
+    final hashed = await PasswordHasher.hashNew(newPassword, params: hashParams);
+    account
+      ..kdfSalt = hashed.salt
+      ..passwordHash = hashed.hash
+      ..kdfParams = Map<String, dynamic>.from(hashParams)
+      ..storageKeySalt = PasswordHasher.newSalt()
+      ..failedAttempts = 0
+      ..lockedUntil = null
+      ..lastLoginAt = _clock()
+      ..recoveryCodeConfirmedAt = null;
+    account.wrappedMasterKey = KeyWrap.wrap(
+      masterKey,
+      await PasswordHasher.deriveWrappingMaterial(account, newPassword),
+    );
+    final code = RecoveryCode.generate();
+    await _attachRecoveryCode(account, masterKey, code);
+    await DatabaseHelper.saveAccount(account);
+
+    _sessionAccountId = account.id;
+    _storageKey = masterKey;
+    return AuthResult.success(account, recoveryCode: code);
+  }
+
+  /// Wraps [masterKey] under [code] with a fresh salt, leaving the password
+  /// wrap alone.
+  Future<void> _attachRecoveryCode(
+    AccountRecord account,
+    Uint8List masterKey,
+    String code,
+  ) async {
+    account.recoveryCodeSalt = PasswordHasher.newSalt();
+    account.recoveryWrappedMasterKey = KeyWrap.wrap(
+      masterKey,
+      await PasswordHasher.deriveMaterialFrom(
+        secret: RecoveryCode.normalize(code),
+        salt: account.recoveryCodeSalt!,
+        params: account.kdfParams,
+      ),
+    );
   }
 
   /// Verifies [password] against the stored hash and opens a session.
@@ -138,15 +283,23 @@ class AuthService {
     account.failedAttempts = 0;
     account.lockedUntil = null;
     account.lastLoginAt = _clock();
-    // A record from before storage-key derivation has no salt to derive from;
-    // give it one now, on the one occasion the password is in hand.
-    account.storageKeySalt ??= PasswordHasher.newSalt();
     await DatabaseHelper.saveAccount(account);
 
+    // Sequential, not concurrent with the verify above: unwrapping first would
+    // spend the same KDF work again on every wrong password.
+    final masterKey = KeyWrap.unwrap(
+      account.wrappedMasterKey!,
+      await PasswordHasher.deriveWrappingMaterial(account, password),
+    );
+    if (masterKey == null) {
+      // The hash verified but the wrap didn't: the record has been edited
+      // underneath us. Refusing is the only safe answer - handing the cipher
+      // 32 wrong bytes would look like corrupt boxes.
+      return const AuthResult.failed(AuthFailure.wrongCredentials);
+    }
+
     _sessionAccountId = account.id;
-    // Sequential, not concurrent with the verify above: deriving first would
-    // spend the same work again on every wrong password.
-    _storageKey = await PasswordHasher.deriveStorageKey(account, password);
+    _storageKey = masterKey;
     return AuthResult.success(account);
   }
 
@@ -159,7 +312,12 @@ class AuthService {
 
   /// Re-hashes the signed-in account under a new password, with a new salt
   /// and the current [hashParams] (so an account hashed under older cost
-  /// settings is upgraded on the way through). The session stays open.
+  /// settings is upgraded on the way through), and re-wraps the master key
+  /// under the new password. The session stays open and [storageKey] does not
+  /// change - the boxes stay readable with no re-encryption.
+  ///
+  /// The recovery code is untouched: it wraps the same master key, so it still
+  /// works after a password change.
   Future<AuthResult> changePassword({
     required String currentPassword,
     required String newPassword,
@@ -176,22 +334,29 @@ class AuthService {
       return const AuthResult.failed(AuthFailure.passwordUnchanged);
     }
 
+    final masterKey = KeyWrap.unwrap(
+      account.wrappedMasterKey!,
+      await PasswordHasher.deriveWrappingMaterial(account, currentPassword),
+    );
+    if (masterKey == null) {
+      return const AuthResult.failed(AuthFailure.wrongCredentials);
+    }
+
     final hashed = await PasswordHasher.hashNew(newPassword, params: hashParams);
-    account.kdfSalt = hashed.salt;
-    account.passwordHash = hashed.hash;
-    account.kdfParams = Map<String, dynamic>.from(hashParams);
-    account.failedAttempts = 0;
-    account.lockedUntil = null;
-    account.storageKeySalt ??= PasswordHasher.newSalt();
+    account
+      ..kdfSalt = hashed.salt
+      ..passwordHash = hashed.hash
+      ..kdfParams = Map<String, dynamic>.from(hashParams)
+      ..storageKeySalt = PasswordHasher.newSalt()
+      ..failedAttempts = 0
+      ..lockedUntil = null;
+    account.wrappedMasterKey = KeyWrap.wrap(
+      masterKey,
+      await PasswordHasher.deriveWrappingMaterial(account, newPassword),
+    );
     await DatabaseHelper.saveAccount(account);
 
-    // The storage key follows the password, so it changes here. The salt is
-    // kept so the only moving part is the password itself.
-    final previous = _storageKey;
-    _storageKey = await PasswordHasher.deriveStorageKey(account, newPassword);
-    if (previous != null && onStorageKeyRotated != null) {
-      await onStorageKeyRotated!(previous, _storageKey!);
-    }
+    _storageKey = masterKey;
     return AuthResult.success(account);
   }
 

@@ -27,13 +27,17 @@ class AccountRecordAdapter extends TypeAdapter<AccountRecord> {
       createdAt: fields[7] as DateTime?,
       lastLoginAt: fields[8] as DateTime?,
       storageKeySalt: fields[9] as Uint8List?,
+      wrappedMasterKey: fields[10] as Uint8List?,
+      recoveryCodeSalt: fields[11] as Uint8List?,
+      recoveryWrappedMasterKey: fields[12] as Uint8List?,
+      recoveryCodeConfirmedAt: fields[13] as DateTime?,
     );
   }
 
   @override
   void write(BinaryWriter writer, AccountRecord obj) {
     writer
-      ..writeByte(10)
+      ..writeByte(14)
       ..writeByte(0)
       ..write(obj.id)
       ..writeByte(1)
@@ -53,7 +57,15 @@ class AccountRecordAdapter extends TypeAdapter<AccountRecord> {
       ..writeByte(8)
       ..write(obj.lastLoginAt)
       ..writeByte(9)
-      ..write(obj.storageKeySalt);
+      ..write(obj.storageKeySalt)
+      ..writeByte(10)
+      ..write(obj.wrappedMasterKey)
+      ..writeByte(11)
+      ..write(obj.recoveryCodeSalt)
+      ..writeByte(12)
+      ..write(obj.recoveryWrappedMasterKey)
+      ..writeByte(13)
+      ..write(obj.recoveryCodeConfirmedAt);
   }
 
   @override

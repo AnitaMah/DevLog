@@ -13,7 +13,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import 'package:dev_log/core/auth_service.dart';
+import 'package:dev_log/core/key_wrap.dart';
 import 'package:dev_log/core/password_hasher.dart';
+import 'package:dev_log/core/recovery_code.dart';
 import 'package:dev_log/database/database_helper.dart';
 import 'package:dev_log/models/account_record.dart';
 
@@ -174,17 +176,23 @@ void main() {
     });
 
     test('upgrades the stored params to the current cost settings', () async {
-      final stale = auth.currentAccount!;
-      stale.kdfParams = {..._cheapParams, 'iterations': 10};
-      final hashed = await PasswordHasher.hashNew('old pass', params: stale.kdfParams);
-      stale
-        ..kdfSalt = hashed.salt
-        ..passwordHash = hashed.hash;
-      await DatabaseHelper.saveAccount(stale);
+      // Registered under cheaper settings than the service now uses - the
+      // wrap, the hash and the params all have to move together.
+      auth.logout();
+      auth.hashParams = {..._cheapParams, 'iterations': 10};
+      await auth.register(username: 'grace', password: 'old pass');
+      expect(auth.currentAccount!.kdfParams['iterations'], 10);
 
+      auth.hashParams = _cheapParams;
       await auth.changePassword(currentPassword: 'old pass', newPassword: 'new pass');
 
       expect(auth.currentAccount!.kdfParams['iterations'], 50);
+
+      // And the key still unwraps under the upgraded params.
+      final key = auth.storageKey;
+      auth.logout();
+      await auth.login(username: 'grace', password: 'new pass');
+      expect(auth.storageKey, key);
     });
 
     test('rejects a wrong current password, an unchanged one, and no session', () async {
@@ -234,17 +242,21 @@ void main() {
   });
 
   group('storage key', () {
-    test('register derives a key with its own salt, not the hash salt', () async {
+    test('register wraps a random key under its own salt', () async {
       await auth.register(username: 'ada', password: 'correct horse');
       final account = auth.currentAccount!;
 
       expect(auth.storageKey, hasLength(AccountRecord.storageKeyLengthBytes));
       expect(account.storageKeySalt, hasLength(AccountRecord.saltLengthBytes));
       expect(account.storageKeySalt, isNot(account.kdfSalt));
+      expect(account.wrappedMasterKey, isNotNull);
+      // What is on disk is the wrap, not the key - and the key is not the
+      // password hash either.
+      expect(account.wrappedMasterKey, isNot(auth.storageKey));
       expect(auth.storageKey, isNot(account.passwordHash));
     });
 
-    test('the key is reproducible from the password alone', () async {
+    test('the same key comes back on the next login', () async {
       await auth.register(username: 'ada', password: 'correct horse');
       final atRegister = auth.storageKey!;
 
@@ -268,11 +280,11 @@ void main() {
       final key = auth.storageKey!;
       final stored = DatabaseHelper.getAccountByUsername('ada')!;
 
-      // The only KDF output on disk is the password hash, over a different
-      // salt - so it is not the key, and neither salt is.
       expect(key, isNot(stored.passwordHash));
       expect(key, isNot(stored.kdfSalt));
       expect(key, isNot(stored.storageKeySalt));
+      expect(key, isNot(stored.wrappedMasterKey));
+      expect(key, isNot(stored.recoveryWrappedMasterKey));
     });
 
     test('logout, a wrong password and a failed delete all leave no key', () async {
@@ -291,43 +303,244 @@ void main() {
       expect(auth.storageKey, isNull);
     });
 
-    test('changePassword rotates the key and reports both to the hook', () async {
-      Uint8List? seenPrevious;
-      Uint8List? seenCurrent;
-      auth = AuthService(
-        clock: () => now,
-        onStorageKeyRotated: (previous, current) async {
-          seenPrevious = previous;
-          seenCurrent = current;
-        },
-      )..hashParams = _cheapParams;
-
+    test('a password change keeps the key, so the boxes stay readable', () async {
       await auth.register(username: 'ada', password: 'old pass');
       final before = auth.storageKey!;
 
       await auth.changePassword(currentPassword: 'old pass', newPassword: 'new pass');
+      expect(auth.storageKey, before);
 
-      expect(auth.storageKey, isNot(before));
-      expect(seenPrevious, before);
-      expect(seenCurrent, auth.storageKey);
-      // The salt is kept, so only the password moved.
-      expect(auth.currentAccount!.storageKeySalt, isNotNull);
+      auth.logout();
+      await auth.login(username: 'ada', password: 'new pass');
+      expect(auth.storageKey, before);
     });
 
-    test('a record from before derivation gets a salt on its next login', () async {
+    test('a tampered wrap is refused rather than handed to the cipher', () async {
       await auth.register(username: 'ada', password: 'correct horse');
-      final legacy = auth.currentAccount!..storageKeySalt = null;
-      await DatabaseHelper.saveAccount(legacy);
+      final account = auth.currentAccount!;
+      final mangled = Uint8List.fromList(account.wrappedMasterKey!);
+      mangled[0] ^= 0xFF;
+      account.wrappedMasterKey = mangled;
+      await DatabaseHelper.saveAccount(account);
+      auth.logout();
+
+      final result = await auth.login(username: 'ada', password: 'correct horse');
+
+      expect(result.failure, AuthFailure.wrongCredentials);
+      expect(auth.storageKey, isNull);
+    });
+  });
+
+  group('recovery code', () {
+    test('register issues a code once and asks for confirmation', () async {
+      final result = await auth.register(username: 'ada', password: 'correct horse');
+
+      expect(result.recoveryCode, isNotNull);
+      expect(RecoveryCode.looksValid(result.recoveryCode!), isTrue);
+      expect(auth.requiresRecoveryCodeConfirmation, isTrue);
+      expect(auth.currentAccount!.recoveryCodeConfirmedAt, isNull);
+
+      await auth.confirmRecoveryCodeSaved();
+
+      expect(auth.requiresRecoveryCodeConfirmation, isFalse);
+      expect(auth.currentAccount!.recoveryCodeConfirmedAt, now);
+      expect(auth.currentAccount!.hasConfirmedRecoveryCode, isTrue);
+    });
+
+    test('the code is not recoverable from the record', () async {
+      final code =
+          (await auth.register(username: 'ada', password: 'correct horse'))
+              .recoveryCode!;
+      final stored = DatabaseHelper.getAccountByUsername('ada')!;
+      final plain = RecoveryCode.normalize(code);
+
+      expect(utf8.decode(stored.recoveryWrappedMasterKey!, allowMalformed: true),
+          isNot(contains(plain)));
+      expect(utf8.decode(stored.recoveryCodeSalt!, allowMalformed: true),
+          isNot(contains(plain)));
+    });
+
+    test('it resets the password and keeps the data readable', () async {
+      final code = (await auth.register(username: 'ada', password: 'forgotten'))
+          .recoveryCode!;
+      final key = auth.storageKey!;
+      auth.logout();
+
+      final result = await auth.resetPasswordWithRecoveryCode(
+          username: 'ada', recoveryCode: code, newPassword: 'brand new');
+
+      expect(result.ok, isTrue);
+      expect(auth.isSignedIn, isTrue);
+      expect(auth.storageKey, key); // same boxes, no re-encryption
+      expect((await auth.login(username: 'ada', password: 'brand new')).ok, isTrue);
+    });
+
+    test('a reset hands out a new code and spends the old one', () async {
+      final first = (await auth.register(username: 'ada', password: 'forgotten'))
+          .recoveryCode!;
+      auth.logout();
+
+      final result = await auth.resetPasswordWithRecoveryCode(
+          username: 'ada', recoveryCode: first, newPassword: 'brand new');
+      expect(result.recoveryCode, isNotNull);
+      expect(result.recoveryCode, isNot(first));
+      expect(auth.requiresRecoveryCodeConfirmation, isTrue);
       auth.logout();
 
       expect(
-          () => PasswordHasher.deriveStorageKey(legacy, 'correct horse'),
-          throwsStateError);
+          (await auth.resetPasswordWithRecoveryCode(
+                  username: 'ada', recoveryCode: first, newPassword: 'third'))
+              .failure,
+          AuthFailure.recoveryCodeWrong);
+      expect(
+          (await auth.resetPasswordWithRecoveryCode(
+                  username: 'ada',
+                  recoveryCode: result.recoveryCode!,
+                  newPassword: 'third'))
+              .ok,
+          isTrue);
+    });
 
-      await auth.login(username: 'ada', password: 'correct horse');
+    test('it survives a password change, since it wraps the same key', () async {
+      final code = (await auth.register(username: 'ada', password: 'old pass'))
+          .recoveryCode!;
+      await auth.changePassword(currentPassword: 'old pass', newPassword: 'new pass');
+      auth.logout();
 
-      expect(auth.currentAccount!.storageKeySalt, isNotNull);
-      expect(auth.storageKey, hasLength(AccountRecord.storageKeyLengthBytes));
+      expect(
+          (await auth.resetPasswordWithRecoveryCode(
+                  username: 'ada', recoveryCode: code, newPassword: 'third'))
+              .ok,
+          isTrue);
+    });
+
+    test('it is accepted however it was transcribed', () async {
+      final code = (await auth.register(username: 'ada', password: 'forgotten'))
+          .recoveryCode!;
+      auth.logout();
+
+      // Lower case, spaces for dashes, and O/l typed for 0/1.
+      final sloppy = code
+          .toLowerCase()
+          .replaceAll('-', ' ')
+          .replaceAll('0', 'O')
+          .replaceAll('1', 'l');
+
+      expect(
+          (await auth.resetPasswordWithRecoveryCode(
+                  username: 'ada', recoveryCode: sloppy, newPassword: 'brand new'))
+              .ok,
+          isTrue);
+    });
+
+    test('a wrong, malformed or unknown-account code is refused', () async {
+      await auth.register(username: 'ada', password: 'forgotten');
+      auth.logout();
+
+      expect(
+          (await auth.resetPasswordWithRecoveryCode(
+                  username: 'ada',
+                  recoveryCode: RecoveryCode.generate(),
+                  newPassword: 'brand new'))
+              .failure,
+          AuthFailure.recoveryCodeWrong);
+      expect(
+          (await auth.resetPasswordWithRecoveryCode(
+                  username: 'ada', recoveryCode: 'ABC-123', newPassword: 'brand new'))
+              .failure,
+          AuthFailure.recoveryCodeMalformed);
+      expect(
+          (await auth.resetPasswordWithRecoveryCode(
+                  username: 'grace',
+                  recoveryCode: RecoveryCode.generate(),
+                  newPassword: 'brand new'))
+              .failure,
+          AuthFailure.recoveryCodeWrong);
+      expect(auth.isSignedIn, isFalse);
+    });
+
+    test('resetRecoveryCode needs the password and invalidates the old code',
+        () async {
+      final first =
+          (await auth.register(username: 'ada', password: 'correct horse'))
+              .recoveryCode!;
+      await auth.confirmRecoveryCodeSaved();
+
+      expect((await auth.resetRecoveryCode(password: 'wrong')).failure,
+          AuthFailure.wrongCredentials);
+
+      final result = await auth.resetRecoveryCode(password: 'correct horse');
+      expect(result.recoveryCode, isNot(first));
+      expect(auth.requiresRecoveryCodeConfirmation, isTrue);
+      auth.logout();
+
+      expect(
+          (await auth.resetPasswordWithRecoveryCode(
+                  username: 'ada', recoveryCode: first, newPassword: 'brand new'))
+              .failure,
+          AuthFailure.recoveryCodeWrong);
+      expect(
+          (await auth.resetPasswordWithRecoveryCode(
+                  username: 'ada',
+                  recoveryCode: result.recoveryCode!,
+                  newPassword: 'brand new'))
+              .ok,
+          isTrue);
+    });
+
+    test('confirmRecoveryCodeSaved needs a session', () async {
+      await auth.register(username: 'ada', password: 'correct horse');
+      auth.logout();
+
+      expect((await auth.confirmRecoveryCodeSaved()).failure,
+          AuthFailure.notSignedIn);
+    });
+
+    test('generated codes are unique and shaped for transcription', () {
+      final codes = {for (var i = 0; i < 50; i++) RecoveryCode.generate()};
+
+      expect(codes, hasLength(50));
+      expect(codes.first, matches(RegExp(r'^([0-9A-Z]{4}-){7}[0-9A-Z]{4}$')));
+      expect(RecoveryCode.normalize(codes.first), hasLength(32));
+      expect(RecoveryCode.looksValid('not a code'), isFalse);
+    });
+  });
+
+  group('KeyWrap', () {
+    final material =
+        Uint8List.fromList(List.generate(KeyWrap.materialLengthBytes, (i) => i));
+
+    test('round-trips a key', () {
+      final key = KeyWrap.newMasterKey();
+
+      expect(KeyWrap.unwrap(KeyWrap.wrap(key, material), material), key);
+    });
+
+    test('the wrap is not the key, and the key is fresh each time', () {
+      final key = KeyWrap.newMasterKey();
+
+      expect(KeyWrap.wrap(key, material).sublist(0, key.length), isNot(key));
+      expect(KeyWrap.newMasterKey(), isNot(KeyWrap.newMasterKey()));
+      expect(KeyWrap.newMasterKey(), hasLength(32));
+    });
+
+    test('wrong material, tampering and truncation all return null', () {
+      final key = KeyWrap.newMasterKey();
+      final blob = KeyWrap.wrap(key, material);
+      final other = Uint8List.fromList(
+          List.generate(KeyWrap.materialLengthBytes, (i) => i + 1));
+
+      expect(KeyWrap.unwrap(blob, other), isNull);
+
+      final tampered = Uint8List.fromList(blob)..[2] ^= 0x01;
+      expect(KeyWrap.unwrap(tampered, material), isNull);
+
+      expect(KeyWrap.unwrap(Uint8List.sublistView(blob, 0, 32), material), isNull);
+    });
+
+    test('material of the wrong length is rejected outright', () {
+      expect(() => KeyWrap.wrap(KeyWrap.newMasterKey(), Uint8List(16)),
+          throwsArgumentError);
     });
   });
 
