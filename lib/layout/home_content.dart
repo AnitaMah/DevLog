@@ -244,7 +244,16 @@ class _ModulesSection extends StatelessWidget {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text("Your modules", style: AppTextStyles.title),
+                // The heading yields, not the action: at a narrow width the
+                // title ellipsises and "View all" stays reachable.
+                Expanded(
+                  child: Text(
+                    "Your modules",
+                    style: AppTextStyles.title,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.md),
                 InkWell(
                   onTap: () => showDialog(
                     context: context,
@@ -475,7 +484,16 @@ class _RecentNotesCard extends StatelessWidget {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text("Recent notes", style: AppTextStyles.title),
+            // Same as the modules header: the card is only ~270px wide in the
+            // two-column layout, so the title has to be the part that gives.
+            Expanded(
+              child: Text(
+                "Recent notes",
+                style: AppTextStyles.title,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.md),
             InkWell(
               onTap: () => Navigator.push(
                 context,
