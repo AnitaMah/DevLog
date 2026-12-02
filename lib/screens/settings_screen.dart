@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:dev_log/database/database_helper.dart';
 import 'package:dev_log/theme/app_theme.dart';
 import 'package:dev_log/components/edit_profile_screen.dart';
+import 'package:dev_log/components/svg_icon.dart';
 import 'package:dev_log/helpers/folder_import.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -23,11 +24,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _exportData() async {
     final json = DatabaseHelper.exportDataAsJson();
     final defaultName =
-        '42guides-export-${DateTime.now().toIso8601String().split('T').first}.json';
+        'devlog-export-${DateTime.now().toIso8601String().split('T').first}.json';
 
     try {
       final path = await FilePicker.platform.saveFile(
-        dialogTitle: 'Export 42 Guides data',
+        dialogTitle: 'Export DevLog data',
         fileName: defaultName,
         type: FileType.custom,
         allowedExtensions: ['json'],
@@ -43,7 +44,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _importData() async {
     final result = await FilePicker.platform.pickFiles(
-      dialogTitle: 'Import 42 Guides data',
+      dialogTitle: 'Import DevLog data',
       type: FileType.custom,
       allowedExtensions: ['json'],
     );
@@ -79,7 +80,72 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await DatabaseHelper.importDataFromJson(contents);
       _showMessage('Import complete.');
     } catch (e) {
-      _showMessage('Import failed: not a valid 42 Guides export file.');
+      _showMessage('Import failed: not a valid DevLog export file.');
+    }
+  }
+
+  Future<void> _createBackup() async {
+    final json = DatabaseHelper.exportBackupAsJson();
+    final defaultName =
+        'devlog-backup-${DateTime.now().toIso8601String().split('T').first}.json';
+
+    try {
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'Save DevLog backup',
+        fileName: defaultName,
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      );
+      if (path == null) return; // user cancelled
+
+      await File(path).writeAsString(json);
+      _showMessage('Backup saved to $path');
+    } catch (e) {
+      _showMessage('Backup failed: $e');
+    }
+  }
+
+  Future<void> _restoreBackup() async {
+    final result = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Select a DevLog backup',
+      type: FileType.custom,
+      allowedExtensions: ['json'],
+    );
+    final path = result?.files.single.path;
+    if (path == null) return; // user cancelled
+    if (!mounted) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.sidebarBackground,
+        title: Text("Restore backup?", style: TextStyle(color: AppColors.textPrimary)),
+        content: Text(
+          "This replaces every module, note, and your profile/theme with "
+          "the contents of the selected backup. This can't be undone.",
+          style: TextStyle(color: AppColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text("Cancel"),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text("Restore", style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      final contents = await File(path).readAsString();
+      await DatabaseHelper.restoreBackupFromJson(contents);
+      if (mounted) setState(() {}); // picks up a restored dark-mode preference
+      _showMessage('Restore complete.');
+    } catch (e) {
+      _showMessage('Restore failed: not a valid DevLog backup file.');
     }
   }
 
@@ -130,11 +196,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           _SectionHeader("Appearance"),
           _SettingsTile(
-            icon: AppColors.isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
+            icon: AppColors.isDark ? 'moon' : 'sun',
             title: "Dark mode",
             trailing: Switch(
               value: AppColors.isDark,
-              activeColor: AppColors.accentPurple,
+              activeColor: AppColors.accent,
               onChanged: (value) {
                 setState(() {
                   AppColors.setDark(value);
@@ -146,9 +212,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: AppSpacing.xl),
           _SectionHeader("Account"),
           _SettingsTile(
-            icon: Icons.person_outline,
+            icon: 'user-round',
             title: "Edit profile",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (context) => const EditProfileScreen()),
@@ -157,38 +223,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: AppSpacing.xl),
           _SectionHeader("Data"),
           _SettingsTile(
-            icon: Icons.folder_open_outlined,
+            icon: 'folder-open',
             title: "Import code folder",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: () => importCodeFolder(context),
           ),
           _SettingsTile(
-            icon: Icons.note_add_outlined,
+            icon: 'file-plus',
             title: "Import files",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: () => importFiles(context),
           ),
           _SettingsTile(
-            icon: Icons.upload_outlined,
+            icon: 'upload-cloud',
             title: "Export data",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: _exportData,
           ),
           _SettingsTile(
-            icon: Icons.download_outlined,
+            icon: 'download',
             title: "Import data",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: _importData,
           ),
           _SettingsTile(
-            icon: Icons.delete_outline,
+            icon: 'cloud-upload',
+            title: "Backup",
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
+            onTap: _createBackup,
+          ),
+          _SettingsTile(
+            icon: 'history',
+            title: "Restore",
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
+            onTap: _restoreBackup,
+          ),
+          _SettingsTile(
+            icon: 'trash',
             title: "Clear all data",
             titleColor: Colors.red,
             onTap: _confirmClearAllData,
           ),
           const SizedBox(height: AppSpacing.xl),
           _SectionHeader("About"),
-          _SettingsTile(icon: Icons.info_outline, title: "42 Guides — version 1.0.0"),
+          _SettingsTile(icon: 'info', title: "DevLog — version 1.1.0"),
         ],
       ),
     );
@@ -211,7 +289,7 @@ class _SectionHeader extends StatelessWidget {
 }
 
 class _SettingsTile extends StatelessWidget {
-  final IconData icon;
+  final String icon;
   final String title;
   final Color? titleColor;
   final Widget? trailing;
@@ -239,7 +317,7 @@ class _SettingsTile extends StatelessWidget {
           side: BorderSide(color: AppColors.cardBorder),
         ),
         child: ListTile(
-          leading: Icon(icon, color: titleColor ?? AppColors.textSecondary),
+          leading: SvgIcon(icon, color: titleColor ?? AppColors.textSecondary),
           title: Text(title, style: TextStyle(color: titleColor ?? AppColors.textPrimary)),
           trailing: trailing,
           onTap: onTap,
