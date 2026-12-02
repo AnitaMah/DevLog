@@ -4,6 +4,7 @@ import '../database/database_helper.dart';
 import '../helpers/id_generator.dart';
 import '../models/account_record.dart';
 import 'key_wrap.dart';
+import 'lockout_policy.dart';
 import 'password_hasher.dart';
 import 'recovery_code.dart';
 
@@ -25,13 +26,19 @@ enum AuthFailure {
 
 /// The outcome of an auth call: an account on success, a reason on failure.
 class AuthResult {
-  const AuthResult.success(this.account, {this.recoveryCode}) : failure = null;
-  const AuthResult.failed(this.failure)
+  const AuthResult.success(this.account, {this.recoveryCode})
+      : failure = null,
+        blockedUntil = null;
+  const AuthResult.failed(this.failure, {this.blockedUntil})
       : account = null,
         recoveryCode = null;
 
   final AccountRecord? account;
   final AuthFailure? failure;
+
+  /// For [AuthFailure.accountLocked]: when the next attempt is allowed, so the
+  /// screen can say how long rather than just refusing.
+  final DateTime? blockedUntil;
 
   /// Set only by [AuthService.register] and [AuthService.resetRecoveryCode]:
   /// the plaintext recovery code, the one time it is ever available. It is not
@@ -61,9 +68,15 @@ class AuthResult {
 /// goes - is still Coder 5's step 44. It is now a one-time migration, not
 /// something a password change can trigger.
 class AuthService {
-  AuthService({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+  AuthService({
+    DateTime Function()? clock,
+    this.lockout = const LockoutPolicy(),
+  }) : _clock = clock ?? DateTime.now;
 
   final DateTime Function() _clock;
+
+  /// How failures are throttled and when the account locks.
+  final LockoutPolicy lockout;
 
   /// Hash params used for every new or changed password. Overridable so tests
   /// don't pay for 310k iterations; production always uses the record's own
@@ -257,8 +270,10 @@ class AuthService {
 
   /// Verifies [password] against the stored hash and opens a session.
   ///
-  /// Counts failures on the record and refuses while a lock is in force. It
-  /// never sets a lock itself: choosing N and the backoff schedule is step 30.
+  /// Failures are counted on the record and each one pushes the next allowed
+  /// attempt further out, per [lockout]; at the threshold the account locks
+  /// outright. While a block is in force the password is not even hashed, and
+  /// a correct one is refused too - waiting out the delay is the point.
   Future<AuthResult> login({
     required String username,
     required String password,
@@ -270,14 +285,29 @@ class AuthService {
       await PasswordHasher.hashNew(password, params: hashParams);
       return const AuthResult.failed(AuthFailure.wrongCredentials);
     }
-    if (account.isLockedAt(_clock())) {
-      return const AuthResult.failed(AuthFailure.accountLocked);
+    final now = _clock();
+    if (account.isLockedAt(now)) {
+      return AuthResult.failed(
+        AuthFailure.accountLocked,
+        blockedUntil: account.lockedUntil,
+      );
+    }
+    if (account.lockedUntil != null && lockout.isLockedOut(account.failedAttempts)) {
+      // A full lockout has been served - back to a clean slate, so the next
+      // typo doesn't re-lock immediately. A merely throttled account keeps its
+      // count, otherwise the delay would never escalate.
+      account.failedAttempts = 0;
+      account.lockedUntil = null;
     }
 
     if (!await PasswordHasher.verify(account, password)) {
       account.failedAttempts += 1;
+      account.lockedUntil = lockout.blockedUntil(account.failedAttempts, now);
       await DatabaseHelper.saveAccount(account);
-      return const AuthResult.failed(AuthFailure.wrongCredentials);
+      return AuthResult.failed(
+        AuthFailure.wrongCredentials,
+        blockedUntil: account.lockedUntil,
+      );
     }
 
     account.failedAttempts = 0;

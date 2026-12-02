@@ -14,6 +14,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import 'package:dev_log/core/auth_service.dart';
 import 'package:dev_log/core/key_wrap.dart';
+import 'package:dev_log/core/lockout_policy.dart';
 import 'package:dev_log/core/password_hasher.dart';
 import 'package:dev_log/core/recovery_code.dart';
 import 'package:dev_log/database/database_helper.dart';
@@ -328,6 +329,154 @@ void main() {
 
       expect(result.failure, AuthFailure.wrongCredentials);
       expect(auth.storageKey, isNull);
+    });
+  });
+
+  group('backoff and lockout', () {
+    const policy = LockoutPolicy(
+      freeAttempts: 2,
+      firstDelay: Duration(seconds: 1),
+      maxDelay: Duration(seconds: 8),
+      lockAfterAttempts: 6,
+      lockDuration: Duration(minutes: 30),
+    );
+
+    late String issuedCode;
+
+    setUp(() async {
+      auth = AuthService(clock: () => now, lockout: policy)
+        ..hashParams = _cheapParams;
+      issuedCode =
+          (await auth.register(username: 'ada', password: 'correct horse'))
+              .recoveryCode!;
+      auth.logout();
+    });
+
+    Future<AuthResult> wrong() =>
+        auth.login(username: 'ada', password: 'wrong');
+
+    test('the first few failures cost nothing', () async {
+      expect((await wrong()).blockedUntil, isNull);
+      expect((await wrong()).blockedUntil, isNull);
+      expect(DatabaseHelper.getAccountByUsername('ada')!.lockedUntil, isNull);
+    });
+
+    test('then the wait doubles, up to the cap', () async {
+      await wrong();
+      await wrong();
+
+      expect((await wrong()).blockedUntil, now.add(const Duration(seconds: 1)));
+      now = now.add(const Duration(seconds: 1));
+      expect((await wrong()).blockedUntil, now.add(const Duration(seconds: 2)));
+      now = now.add(const Duration(seconds: 2));
+      expect((await wrong()).blockedUntil, now.add(const Duration(seconds: 4)));
+      now = now.add(const Duration(seconds: 4));
+      // Sixth failure is the threshold, so this is the lockout, not the cap.
+      expect((await wrong()).blockedUntil, now.add(const Duration(minutes: 30)));
+    });
+
+    test('a correct password inside the wait is refused too', () async {
+      await wrong();
+      await wrong();
+      await wrong();
+
+      final result = await auth.login(username: 'ada', password: 'correct horse');
+
+      expect(result.failure, AuthFailure.accountLocked);
+      expect(result.blockedUntil, isNotNull);
+      expect(auth.isSignedIn, isFalse);
+    });
+
+    test('the wait is on the record, so it survives a restart', () async {
+      await wrong();
+      await wrong();
+      await wrong();
+
+      // A fresh service, as after an app restart - the block still holds.
+      auth = AuthService(clock: () => now, lockout: policy)
+        ..hashParams = _cheapParams;
+      expect((await auth.login(username: 'ada', password: 'correct horse')).failure,
+          AuthFailure.accountLocked);
+
+      now = now.add(const Duration(seconds: 2));
+      expect((await auth.login(username: 'ada', password: 'correct horse')).ok,
+          isTrue);
+    });
+
+    test('a success clears the count and the block', () async {
+      await wrong();
+      await wrong();
+      await wrong();
+      now = now.add(const Duration(seconds: 2));
+
+      expect((await auth.login(username: 'ada', password: 'correct horse')).ok,
+          isTrue);
+
+      final account = DatabaseHelper.getAccountByUsername('ada')!;
+      expect(account.failedAttempts, 0);
+      expect(account.lockedUntil, isNull);
+    });
+
+    test('a throttled account keeps escalating rather than restarting', () async {
+      for (var i = 0; i < 3; i++) {
+        await wrong();
+      }
+      now = now.add(const Duration(seconds: 1));
+
+      // Fourth failure, not a first one: the wait is 2s, not 1s.
+      expect((await wrong()).blockedUntil, now.add(const Duration(seconds: 2)));
+    });
+
+    test('a served lockout resets the count, so one typo does not re-lock',
+        () async {
+      for (var i = 0; i < 6; i++) {
+        now = now.add(const Duration(minutes: 1));
+        await wrong();
+      }
+      expect(DatabaseHelper.getAccountByUsername('ada')!.failedAttempts, 6);
+
+      now = now.add(const Duration(minutes: 31));
+      final result = await wrong();
+
+      final account = DatabaseHelper.getAccountByUsername('ada')!;
+      expect(account.failedAttempts, 1);
+      expect(result.blockedUntil, isNull);
+    });
+
+    test('a recovery reset clears a lockout the user cannot wait out', () async {
+      for (var i = 0; i < 6; i++) {
+        now = now.add(const Duration(minutes: 1));
+        await wrong();
+      }
+      expect((await auth.login(username: 'ada', password: 'correct horse')).failure,
+          AuthFailure.accountLocked);
+
+      final result = await auth.resetPasswordWithRecoveryCode(
+        username: 'ada',
+        recoveryCode: issuedCode,
+        newPassword: 'brand new',
+      );
+
+      expect(result.ok, isTrue);
+      expect(auth.currentAccount!.failedAttempts, 0);
+      expect(auth.currentAccount!.lockedUntil, isNull);
+    });
+
+    test('the default policy is the shipped one', () {
+      const shipped = LockoutPolicy();
+
+      expect(shipped.delayAfter(3), Duration.zero);
+      expect(shipped.delayAfter(4), const Duration(seconds: 1));
+      expect(shipped.delayAfter(9), const Duration(seconds: 32));
+      expect(shipped.delayAfter(10), const Duration(minutes: 30));
+      // The cap is a guard for policies that lock later than the default; the
+      // shipped numbers lock before the doubling can reach it.
+      expect(
+          const LockoutPolicy(lockAfterAttempts: 20).delayAfter(19),
+          const Duration(minutes: 5));
+      expect(shipped.isLockedOut(9), isFalse);
+      expect(shipped.isLockedOut(10), isTrue);
+      expect(shipped.blockedUntil(1, now), isNull);
     });
   });
 
