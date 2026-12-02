@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../helpers/id_generator.dart';
+import '../models/account_record.dart';
 import '../models/activity_item.dart';
 import '../models/module.dart';
 import '../models/project_task.dart';
@@ -17,6 +18,7 @@ class DatabaseHelper {
   static const String _userBox = 'userBox';
   static const String _notesBox = 'notes';
   static const String _noteDraftsBox = 'noteDrafts';
+  static const String _accountsBox = 'accounts';
 
   static const _secureStorage = FlutterSecureStorage();
   static const _encryptionKeyName = 'hive_encryption_key';
@@ -58,11 +60,13 @@ class DatabaseHelper {
     Hive.registerAdapter(NoteAdapter());
     Hive.registerAdapter(NoteAttachmentAdapter());
     Hive.registerAdapter(ProjectTaskAdapter());
+    Hive.registerAdapter(AccountRecordAdapter());
     final cipher = await _loadOrCreateCipher();
     await _openEncryptedBox<Module>(_modulesBox, cipher);
     await _openEncryptedBox<UserModel>(_userBox, cipher);
     await _openEncryptedBox<Note>(_notesBox, cipher);
     await _openEncryptedBox<dynamic>(_noteDraftsBox, cipher);
+    await _openEncryptedBox<AccountRecord>(_accountsBox, cipher);
 
     // Restore the saved light/dark preference, if any.
     if (_users.isNotEmpty) {
@@ -295,6 +299,41 @@ class DatabaseHelper {
   }
 
   static Future<void> clearDraft(String noteId) async => _noteDrafts.delete(noteId);
+
+  // --- Accounts ---
+  //
+  // Credentials only, keyed by [AccountRecord.id]. Deliberately left out of
+  // [exportData] and [clearAllData]: a backup file must not carry password
+  // hashes, and wiping the content must not lock the user out. Storage only -
+  // hashing, verification and lockout decisions belong to the auth layer.
+  static Box<AccountRecord> get _accounts =>
+      Hive.box<AccountRecord>(_accountsBox);
+
+  static bool get hasAnyAccount => _accounts.isNotEmpty;
+
+  static int get accountCount => _accounts.length;
+
+  static AccountRecord? getAccountById(String id) => _accounts.get(id);
+
+  /// Usernames are stored lowercased, so the lookup is case-insensitive.
+  static AccountRecord? getAccountByUsername(String username) {
+    final needle = username.trim().toLowerCase();
+    for (final account in _accounts.values) {
+      if (account.username == needle) return account;
+    }
+    return null;
+  }
+
+  static List<AccountRecord> getAllAccounts() => _accounts.values.toList();
+
+  /// Writes [account] under its own id, lowercasing the username first so
+  /// that [getAccountByUsername] stays reliable whatever the caller passed.
+  static Future<void> saveAccount(AccountRecord account) async {
+    account.username = account.username.trim().toLowerCase();
+    await _accounts.put(account.id, account);
+  }
+
+  static Future<void> deleteAccount(String id) async => _accounts.delete(id);
 
   // --- Export / Import ---
 

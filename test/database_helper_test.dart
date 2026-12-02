@@ -7,11 +7,13 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 
 import 'package:dev_log/database/database_helper.dart';
+import 'package:dev_log/models/account_record.dart';
 import 'package:dev_log/models/activity_item.dart';
 import 'package:dev_log/models/module.dart';
 import 'package:dev_log/models/note.dart';
@@ -29,11 +31,13 @@ void main() {
     if (!Hive.isAdapterRegistered(1)) Hive.registerAdapter(UserModelAdapter());
     if (!Hive.isAdapterRegistered(2)) Hive.registerAdapter(NoteAdapter());
     if (!Hive.isAdapterRegistered(3)) Hive.registerAdapter(ProjectTaskAdapter());
+    if (!Hive.isAdapterRegistered(5)) Hive.registerAdapter(AccountRecordAdapter());
 
     await Hive.openBox<Module>('modules');
     await Hive.openBox<UserModel>('userBox');
     await Hive.openBox<Note>('notes');
     await Hive.openBox('noteDrafts');
+    await Hive.openBox<AccountRecord>('accounts');
   });
 
   tearDown(() async {
@@ -678,6 +682,83 @@ void main() {
 
       expect(DatabaseHelper.getAllModules(), isEmpty);
       expect(DatabaseHelper.getAllNotes(), isEmpty);
+    });
+  });
+
+  group('AccountRecord storage', () {
+    AccountRecord account(String id, String username) => AccountRecord(
+          id: id,
+          username: username,
+          kdfSalt: Uint8List.fromList(List.filled(AccountRecord.saltLengthBytes, 1)),
+          passwordHash: Uint8List.fromList(List.filled(32, 2)),
+          kdfParams: AccountRecord.defaultKdfParams,
+        );
+
+    test('saveAccount round-trips every credential field', () async {
+      final locked = DateTime(2026, 12, 2, 10, 30);
+      final record = account('a1', 'ada')
+        ..failedAttempts = 3
+        ..lockedUntil = locked;
+
+      await DatabaseHelper.saveAccount(record);
+
+      final stored = DatabaseHelper.getAccountById('a1')!;
+      expect(stored.username, 'ada');
+      expect(stored.kdfSalt, hasLength(AccountRecord.saltLengthBytes));
+      expect(stored.passwordHash, hasLength(32));
+      expect(stored.kdfParams['algorithm'], 'argon2id');
+      expect(stored.failedAttempts, 3);
+      expect(stored.lockedUntil, locked);
+      expect(stored.createdAt, isNotNull);
+      expect(stored.lastLoginAt, isNull);
+    });
+
+    test('saveAccount keys by id, so a second save updates in place', () async {
+      await DatabaseHelper.saveAccount(account('a1', 'ada'));
+      final again = DatabaseHelper.getAccountById('a1')!..failedAttempts = 1;
+      await DatabaseHelper.saveAccount(again);
+
+      expect(DatabaseHelper.accountCount, 1);
+      expect(DatabaseHelper.getAccountById('a1')!.failedAttempts, 1);
+    });
+
+    test('getAccountByUsername ignores case and surrounding space', () async {
+      await DatabaseHelper.saveAccount(account('a1', '  Ada  '));
+
+      expect(DatabaseHelper.getAccountByUsername('ADA')?.id, 'a1');
+      expect(DatabaseHelper.getAccountByUsername('ada ')?.id, 'a1');
+      expect(DatabaseHelper.getAccountByUsername('grace'), isNull);
+    });
+
+    test('isLockedAt only holds until lockedUntil passes', () {
+      final record = account('a1', 'ada')
+        ..lockedUntil = DateTime(2026, 12, 2, 10, 30);
+
+      expect(record.isLockedAt(DateTime(2026, 12, 2, 10, 29)), isTrue);
+      expect(record.isLockedAt(DateTime(2026, 12, 2, 10, 31)), isFalse);
+      expect(account('a2', 'grace').isLockedAt(DateTime.now()), isFalse);
+    });
+
+    test('accounts survive clearAllData and stay out of the export', () async {
+      await DatabaseHelper.saveAccount(account('a1', 'ada'));
+      await DatabaseHelper.addModule(Module(id: 'm1', title: 'Git'));
+
+      final exported = DatabaseHelper.exportDataAsJson();
+      await DatabaseHelper.clearAllData();
+
+      expect(exported, isNot(contains('ada')));
+      expect(exported, isNot(contains('passwordHash')));
+      expect(DatabaseHelper.getAccountById('a1'), isNotNull);
+    });
+
+    test('deleteAccount removes just that record', () async {
+      await DatabaseHelper.saveAccount(account('a1', 'ada'));
+      await DatabaseHelper.saveAccount(account('a2', 'grace'));
+
+      await DatabaseHelper.deleteAccount('a1');
+
+      expect(DatabaseHelper.getAllAccounts().map((a) => a.id), ['a2']);
+      expect(DatabaseHelper.hasAnyAccount, isTrue);
     });
   });
 }
