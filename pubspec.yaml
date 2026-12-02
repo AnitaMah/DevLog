@@ -1,7 +1,7 @@
 name: dev_log
 description: "DevLog — a personal knowledge base for programming guides, your own projects, and imported AI chats."
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.12.2
@@ -45,7 +45,7 @@ msix_config:
   display_name: DevLog
   publisher_display_name: Anita
   identity_name: com.example.dev_log
-  msix_version: 1.0.0.0
+  msix_version: 1.1.0.0
   logo_path: assets\icon\app_icon_256.png
   capabilities: internetClient
   languages: en-us

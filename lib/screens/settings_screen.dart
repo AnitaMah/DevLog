@@ -266,7 +266,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: AppSpacing.xl),
           _SectionHeader("About"),
-          _SettingsTile(icon: 'info', title: "DevLog — version 1.0.0"),
+          _SettingsTile(icon: 'info', title: "DevLog — version 1.1.0"),
         ],
       ),
     );
