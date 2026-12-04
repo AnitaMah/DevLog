@@ -1,6 +1,9 @@
 import 'dart:typed_data';
 
-import '../database/database_helper.dart';
+import '../database/account_repository.dart';
+import '../database/backup_repository.dart';
+import '../database/owner_context.dart';
+import '../database/repositories.dart';
 import '../helpers/id_generator.dart';
 import '../models/account_record.dart';
 import 'key_wrap.dart';
@@ -66,15 +69,24 @@ class AuthResult {
 /// Switching the content boxes over to [storageKey] - re-encrypting what is
 /// already written, with a backup and a verified read before the old copy
 /// goes - happens once, the first time an account signs in
-/// ([DatabaseHelper.migrateContentEncryptionKey], step 44). It is a one-time
+/// ([AccountRepository.migrateContentEncryptionKey], step 44). It is a one-time
 /// migration, not something a password change can trigger.
 class AuthService {
   AuthService({
     DateTime Function()? clock,
     this.lockout = const LockoutPolicy(),
-  }) : _clock = clock ?? DateTime.now;
+    AccountRepository? accounts,
+    BackupRepository? backup,
+    OwnerContext? owner,
+  })  : _clock = clock ?? DateTime.now,
+        _accounts = accounts ?? Repositories.accounts,
+        _backup = backup ?? Repositories.backup,
+        _owner = owner ?? Repositories.ownerContext;
 
   final DateTime Function() _clock;
+  final AccountRepository _accounts;
+  final BackupRepository _backup;
+  final OwnerContext _owner;
 
   /// How failures are throttled and when the account locks.
   final LockoutPolicy lockout;
@@ -98,7 +110,7 @@ class AuthService {
   /// stale copy. Null when signed out.
   AccountRecord? get currentAccount {
     final id = _sessionAccountId;
-    return id == null ? null : DatabaseHelper.getAccountById(id);
+    return id == null ? null : _accounts.getAccountById(id);
   }
 
   /// Creates an account, signs it in, and issues its recovery code.
@@ -118,7 +130,7 @@ class AuthService {
     final name = username.trim().toLowerCase();
     if (name.isEmpty) return const AuthResult.failed(AuthFailure.usernameEmpty);
     if (password.isEmpty) return const AuthResult.failed(AuthFailure.passwordEmpty);
-    if (DatabaseHelper.getAccountByUsername(name) != null) {
+    if (_accounts.getAccountByUsername(name) != null) {
       return const AuthResult.failed(AuthFailure.usernameTaken);
     }
 
@@ -143,13 +155,13 @@ class AuthService {
     );
     final code = RecoveryCode.generate();
     await _attachRecoveryCode(account, masterKey, code);
-    await DatabaseHelper.saveAccount(account);
+    _accounts.saveAccount(account);
 
     // The very first account on a device inherits whatever modules/notes
     // already exist there (step 42) - content written before accounts
     // existed has no owner otherwise. A second account never reaches this:
     // by the time it registers, nothing ownerless is left to claim.
-    final isFirstAccount = DatabaseHelper.accountCount == 1;
+    final isFirstAccount = _accounts.accountCount == 1;
     await _openSession(account, masterKey, claimOrphans: isFirstAccount);
     return AuthResult.success(account, recoveryCode: code);
   }
@@ -171,7 +183,7 @@ class AuthService {
     }
 
     account.recoveryCodeConfirmedAt = _clock();
-    await DatabaseHelper.saveAccount(account);
+    _accounts.saveAccount(account);
     return AuthResult.success(account);
   }
 
@@ -195,7 +207,7 @@ class AuthService {
     final code = RecoveryCode.generate();
     account.recoveryCodeConfirmedAt = null;
     await _attachRecoveryCode(account, masterKey, code);
-    await DatabaseHelper.saveAccount(account);
+    _accounts.saveAccount(account);
     return AuthResult.success(account, recoveryCode: code);
   }
 
@@ -215,7 +227,7 @@ class AuthService {
       return const AuthResult.failed(AuthFailure.recoveryCodeMalformed);
     }
 
-    final account = DatabaseHelper.getAccountByUsername(username);
+    final account = _accounts.getAccountByUsername(username);
     if (account == null || account.recoveryWrappedMasterKey == null) {
       return const AuthResult.failed(AuthFailure.recoveryCodeWrong);
     }
@@ -248,7 +260,7 @@ class AuthService {
     );
     final code = RecoveryCode.generate();
     await _attachRecoveryCode(account, masterKey, code);
-    await DatabaseHelper.saveAccount(account);
+    _accounts.saveAccount(account);
 
     await _openSession(account, masterKey);
     return AuthResult.success(account, recoveryCode: code);
@@ -282,7 +294,7 @@ class AuthService {
     required String username,
     required String password,
   }) async {
-    final account = DatabaseHelper.getAccountByUsername(username);
+    final account = _accounts.getAccountByUsername(username);
     if (account == null) {
       // Spend the same work an existing account would, so a missing username
       // isn't distinguishable from a wrong password by how long this takes.
@@ -307,7 +319,7 @@ class AuthService {
     if (!await PasswordHasher.verify(account, password)) {
       account.failedAttempts += 1;
       account.lockedUntil = lockout.blockedUntil(account.failedAttempts, now);
-      await DatabaseHelper.saveAccount(account);
+      _accounts.saveAccount(account);
       return AuthResult.failed(
         AuthFailure.wrongCredentials,
         blockedUntil: account.lockedUntil,
@@ -317,7 +329,7 @@ class AuthService {
     account.failedAttempts = 0;
     account.lockedUntil = null;
     account.lastLoginAt = _clock();
-    await DatabaseHelper.saveAccount(account);
+    _accounts.saveAccount(account);
 
     // Sequential, not concurrent with the verify above: unwrapping first would
     // spend the same KDF work again on every wrong password.
@@ -341,11 +353,11 @@ class AuthService {
   void logout() {
     _sessionAccountId = null;
     _storageKey = null;
-    DatabaseHelper.activeOwnerId = null;
+    _owner.ownerId = null;
   }
 
   /// Opens the session for [account] with its unwrapped [masterKey]: marks
-  /// it signed in, points [DatabaseHelper] at its data (step 42/43), claims
+  /// it signed in, points [Repositories.ownerContext] at its data (step 42/43), claims
   /// any ownerless legacy content when [claimOrphans] is set, and - the
   /// first time this account signs in - re-encrypts the content boxes under
   /// [masterKey] (step 44).
@@ -356,15 +368,20 @@ class AuthService {
   }) async {
     _sessionAccountId = account.id;
     _storageKey = masterKey;
-    DatabaseHelper.activeOwnerId = account.id;
+    _owner.ownerId = account.id;
 
     if (claimOrphans) {
-      await DatabaseHelper.claimOrphanedContent(account.id);
+      _accounts.claimOrphanedContent(account.id);
     }
-    if (account.contentKeyMigratedAt == null && DatabaseHelper.contentBoxesOpen) {
-      await DatabaseHelper.migrateContentEncryptionKey(masterKey);
+    if (account.contentKeyMigratedAt == null && _accounts.contentBoxesOpen) {
+      final migrated =
+          await _accounts.migrateContentEncryptionKey(masterKey, backup: _backup);
+      migrated.when(
+        ok: (_) {},
+        err: (error) => throw (error.cause ?? Exception(error.message)),
+      );
       account.contentKeyMigratedAt = _clock();
-      await DatabaseHelper.saveAccount(account);
+      _accounts.saveAccount(account);
     }
   }
 
@@ -412,7 +429,7 @@ class AuthService {
       masterKey,
       await PasswordHasher.deriveWrappingMaterial(account, newPassword),
     );
-    await DatabaseHelper.saveAccount(account);
+    _accounts.saveAccount(account);
 
     _storageKey = masterKey;
     return AuthResult.success(account);
@@ -428,11 +445,11 @@ class AuthService {
       return const AuthResult.failed(AuthFailure.wrongCredentials);
     }
 
-    await DatabaseHelper.deleteContentForOwner(account.id);
-    await DatabaseHelper.deleteAccount(account.id);
+    _accounts.deleteContentForOwner(account.id);
+    _accounts.deleteAccount(account.id);
     _sessionAccountId = null;
     _storageKey = null;
-    DatabaseHelper.activeOwnerId = null;
+    _owner.ownerId = null;
     return AuthResult.success(account);
   }
 }
