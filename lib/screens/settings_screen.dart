@@ -6,7 +6,9 @@ import 'package:dev_log/database/database_helper.dart';
 import 'package:dev_log/theme/app_theme.dart';
 import 'package:dev_log/components/edit_profile_screen.dart';
 import 'package:dev_log/components/svg_icon.dart';
+import 'package:dev_log/helpers/demo_content.dart';
 import 'package:dev_log/helpers/folder_import.dart';
+import 'package:dev_log/screens/auth/auth_gate.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -161,6 +163,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _loadDemoContent() async {
+    final before = DatabaseHelper.getRootModules().length;
+    await seedDemoContent();
+    final added = DatabaseHelper.getRootModules().length > before;
+    _showMessage(added ? 'Demo content loaded.' : 'Demo content already loaded.');
+  }
+
   Future<void> _confirmClearAllData() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -195,6 +204,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
       // clearAllData refuses to delete anything it couldn't back up first.
       _showMessage("Nothing was deleted: the safety copy could not be saved.");
     }
+  }
+
+  /// "Lock now" and "Sign out", plus whose session it is.
+  ///
+  /// This is the only way out of a signed-in session from inside the app -
+  /// without it, [SessionController.signOut] would only be reachable from the
+  /// lock screen.
+  List<Widget>? _sessionTiles() {
+    final session = SessionScope.maybeOf(context);
+    if (session == null) return null;
+    final username = session.username;
+
+    return [
+      _SettingsTile(
+        icon: 'lock',
+        title: "Lock now",
+        subtitle: username == null
+            ? null
+            : "Signed in as $username. Locking drops the key until you type "
+                "your password again.",
+        trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
+        onTap: session.lock,
+      ),
+      _SettingsTile(
+        icon: 'log-out',
+        title: "Sign out",
+        onTap: session.signOut,
+      ),
+    ];
   }
 
   @override
@@ -234,6 +272,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               MaterialPageRoute(builder: (context) => const EditProfileScreen()),
             ),
           ),
+          // Null when a screen was mounted without the session around it (a
+          // test, a tool) - there is nothing to lock in that case.
+          ...?_sessionTiles(),
           const SizedBox(height: AppSpacing.xl),
           _SectionHeader("Data"),
           _SettingsTile(
@@ -279,6 +320,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onTap: _confirmClearAllData,
           ),
           const SizedBox(height: AppSpacing.xl),
+          _SectionHeader("Developer"),
+          _SettingsTile(
+            icon: 'file-plus',
+            title: "Load demo content",
+            subtitle: "Adds the Terminal Dark + Spatial mockup's sample modules, "
+                "notes, tags, and projects, for testing the redesign against it.",
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
+            onTap: _loadDemoContent,
+          ),
+          const SizedBox(height: AppSpacing.xl),
           _SectionHeader("About"),
           _SettingsTile(icon: 'info', title: "DevLog — version 1.1.0"),
         ],
@@ -305,6 +356,7 @@ class _SectionHeader extends StatelessWidget {
 class _SettingsTile extends StatelessWidget {
   final String icon;
   final String title;
+  final String? subtitle;
   final Color? titleColor;
   final Widget? trailing;
   final VoidCallback? onTap;
@@ -312,6 +364,7 @@ class _SettingsTile extends StatelessWidget {
   const _SettingsTile({
     required this.icon,
     required this.title,
+    this.subtitle,
     this.titleColor,
     this.trailing,
     this.onTap,
@@ -333,6 +386,16 @@ class _SettingsTile extends StatelessWidget {
         child: ListTile(
           leading: SvgIcon(icon, color: titleColor ?? AppColors.textSecondary),
           title: Text(title, style: TextStyle(color: titleColor ?? AppColors.textPrimary)),
+          subtitle: subtitle == null
+              ? null
+              : Text(
+                  subtitle!,
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                    height: 1.35,
+                  ),
+                ),
           trailing: trailing,
           onTap: onTap,
         ),
