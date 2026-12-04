@@ -1,17 +1,45 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:dev_log/screens/dashboard_screen.dart';
+import 'package:dev_log/core/crash_reporter.dart';
+import 'package:dev_log/core/session_controller.dart';
 import 'package:dev_log/database/database_helper.dart';
+import 'package:dev_log/screens/auth/auth_gate.dart';
+import 'package:dev_log/screens/auth/session_guard.dart';
 import 'package:dev_log/theme/app_theme.dart';
 
-void main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  await DatabaseHelper.init();
-  runApp(const DevLogApp());
+void main() {
+  runGuarded(() async {
+    WidgetsFlutterBinding.ensureInitialized();
+    await DatabaseHelper.init();
+    runApp(const DevLogApp());
+  });
 }
 
-class DevLogApp extends StatelessWidget {
-  const DevLogApp({super.key});
+class DevLogApp extends StatefulWidget {
+  const DevLogApp({super.key, this.session});
+
+  /// The session this app runs under. Built here when omitted; a test that
+  /// wants a particular stage, a short idle timeout or a cheap KDF passes its
+  /// own.
+  final SessionController? session;
+
+  @override
+  State<DevLogApp> createState() => _DevLogAppState();
+}
+
+class _DevLogAppState extends State<DevLogApp> {
+  /// Lives above [MaterialApp] because the lock has to cover the Navigator -
+  /// see [SessionGuard]. Both the gate (`home`) and the guard (`builder`) read
+  /// this same instance.
+  late final SessionController _session =
+      widget.session ?? SessionController();
+
+  @override
+  void dispose() {
+    // Only ours to close. A session handed in belongs to whoever made it.
+    if (widget.session == null) _session.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -54,7 +82,13 @@ class DevLogApp extends StatelessWidget {
               ),
             ),
           ),
-          home: const DashboardScreen(),
+          // Wraps the Navigator, so the lock screen covers pushed routes and
+          // the activity watchers see the whole window.
+          builder: (context, child) => SessionGuard(
+            controller: _session,
+            child: child ?? const SizedBox.shrink(),
+          ),
+          home: AuthGate(controller: _session),
         );
       },
     );
