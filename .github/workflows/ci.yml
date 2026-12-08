@@ -61,7 +61,7 @@ jobs:
       # OSV-Scanner checks pubspec.lock against the OSV vulnerability
       # database. Fails the build if a known-vulnerable version is pinned.
       - name: Dependency vulnerability scan
-        uses: google/osv-scanner-action@v2.0.3
+        uses: google/osv-scanner-action/osv-scanner-action@v2.0.3
         with:
           scan-args: |-
             --lockfile=pubspec.lock
