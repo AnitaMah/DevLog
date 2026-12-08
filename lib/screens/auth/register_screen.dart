@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import 'package:dev_log/core/auth_service.dart';
+import 'package:dev_log/core/password_policy.dart';
 import 'package:dev_log/theme/app_theme.dart';
 
 import 'auth_shell.dart';
+import 'password_strength_meter.dart';
 import 'recovery_code_step.dart';
 
 /// Creates the device's account, then hands over its recovery code.
@@ -13,9 +15,11 @@ import 'recovery_code_step.dart';
 /// it". [onRegistered] doesn't fire until that is acknowledged, so there is no
 /// route into the app that skips it.
 ///
-/// The strength policy - length floor, common-password check, strength meter -
-/// is step 34 and not here yet; this screen only checks that the two password
-/// fields agree and lets [AuthService] refuse the rest.
+/// [PasswordPolicy] is enforced here rather than in [AuthService]: the service
+/// verifies and wraps keys and only refuses an empty password, so this screen
+/// is where a 12-character floor, the common-password list and the username
+/// check are applied. The meter under the field runs the same rules on every
+/// keystroke, so nothing is first refused at the submit button.
 class RegisterScreen extends StatefulWidget {
   final AuthService authService;
 
@@ -61,6 +65,18 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (_busy) return;
     if (_password.text != _confirm.text) {
       setState(() => _error = "The two passwords don't match.");
+      return;
+    }
+    final assessment = PasswordPolicy.evaluate(
+      _password.text,
+      username: _username.text,
+    );
+    if (!assessment.acceptable) {
+      // The meter has been saying this while they typed; the banner is for the
+      // case where they submitted anyway.
+      setState(
+        () => _error = PasswordPolicy.messageFor(assessment.issues.first),
+      );
       return;
     }
 
@@ -118,6 +134,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
           hintText: "you",
           autofocus: true,
           enabled: !_busy,
+          // The meter checks the password against the username, so it has to
+          // be re-run when the username changes too.
+          onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: AppSpacing.lg),
         AuthField(
@@ -125,6 +144,11 @@ class _RegisterScreenState extends State<RegisterScreen> {
           controller: _password,
           obscure: true,
           enabled: !_busy,
+          onChanged: (_) => setState(() {}),
+        ),
+        PasswordStrengthMeter(
+          password: _password.text,
+          username: _username.text,
         ),
         const SizedBox(height: AppSpacing.lg),
         AuthField(

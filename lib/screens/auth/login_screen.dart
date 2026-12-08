@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
 import 'package:dev_log/core/auth_service.dart';
+import 'package:dev_log/core/password_policy.dart';
 import 'package:dev_log/core/recovery_code.dart';
 import 'package:dev_log/theme/app_theme.dart';
 
 import 'auth_shell.dart';
+import 'password_strength_meter.dart';
 import 'recovery_code_step.dart';
 
 /// Signs an existing account in, and - behind "Forgot your password?" - resets
@@ -111,6 +113,19 @@ class _LoginScreenState extends State<LoginScreen> {
     if (_busy) return;
     if (_newPassword.text != _confirmPassword.text) {
       setState(() => _error = "The two passwords don't match.");
+      return;
+    }
+    // The reset sets a password, so it answers to the same policy as
+    // registration - otherwise the floor could be walked around by forgetting
+    // the password once.
+    final assessment = PasswordPolicy.evaluate(
+      _newPassword.text,
+      username: _username.text,
+    );
+    if (!assessment.acceptable) {
+      setState(
+        () => _error = PasswordPolicy.messageFor(assessment.issues.first),
+      );
       return;
     }
     if (!RecoveryCode.looksValid(_recoveryCode.text)) {
@@ -263,6 +278,11 @@ class _LoginScreenState extends State<LoginScreen> {
           controller: _newPassword,
           obscure: true,
           enabled: !_busy,
+          onChanged: (_) => setState(() {}),
+        ),
+        PasswordStrengthMeter(
+          password: _newPassword.text,
+          username: _username.text,
         ),
         const SizedBox(height: AppSpacing.lg),
         AuthField(

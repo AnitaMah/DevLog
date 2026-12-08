@@ -176,8 +176,10 @@ void main() {
 
       await pumpRegister(tester, onRegistered: () {});
       await fillField(tester, 0, 'Ada');
-      await fillField(tester, 1, 'another one');
-      await fillField(tester, 2, 'another one');
+      // Long enough for the step 34 policy, which this screen now applies
+      // before the service is asked anything.
+      await fillField(tester, 1, 'another one entirely');
+      await fillField(tester, 2, 'another one entirely');
       await tapAndSettleAuth(tester, find.text('Create account'));
 
       expect(
@@ -185,6 +187,54 @@ void main() {
         findsOneWidget,
       );
       expect(DatabaseHelper.accountCount, 1);
+    });
+
+    testWidgets('refuses a password the policy rejects, without hashing it',
+        (tester) async {
+      await pumpRegister(tester, onRegistered: () {});
+
+      await fillField(tester, 0, 'ada');
+      // 12 characters, so only the common-password rule is in play.
+      await fillField(tester, 1, 'password1234');
+      await fillField(tester, 2, 'password1234');
+      // No auth call to wait on: the policy answers before the service is
+      // asked, which is why this needs no runAsync.
+      await tester.tap(find.text('Create account'));
+      await tester.pump();
+
+      expect(
+        find.textContaining('one of the most commonly used passwords'),
+        findsWidgets,
+      );
+      expect(DatabaseHelper.accountCount, 0);
+      expect(auth.isSignedIn, isFalse);
+    });
+
+    testWidgets('the strength meter grades the password as it is typed',
+        (tester) async {
+      await pumpRegister(tester, onRegistered: () {});
+
+      await fillField(tester, 1, 'short');
+      await tester.pump();
+      expect(find.text('Weak'), findsOneWidget);
+      expect(find.textContaining('at least 12 characters'), findsOneWidget);
+
+      await fillField(tester, 1, r'Vn7q!Zp2Kf#Lm9Tx$Rb4');
+      await tester.pump();
+      expect(find.text('Strong'), findsOneWidget);
+      // Nothing left to complain about, so no hint under the meter.
+      expect(find.textContaining('at least 12 characters'), findsNothing);
+
+      // The username is part of the verdict, not just the password.
+      await fillField(tester, 0, 'Vn7q');
+      await tester.pump();
+      expect(find.text('Weak'), findsOneWidget);
+      expect(
+        find.textContaining('Leave your username out'),
+        findsOneWidget,
+      );
+
+      await teardownScreen(tester);
     });
   });
 
