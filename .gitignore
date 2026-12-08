@@ -7,3 +7,4 @@ build/
 .pub/
 *.g.dart
 *.freezed.dart
+coverage/

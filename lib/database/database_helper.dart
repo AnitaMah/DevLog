@@ -1,241 +1,178 @@
-import 'dart:convert';
+import 'dart:typed_data';
 
-import 'package:hive_flutter/hive_flutter.dart';
+import '../core/result.dart';
+import '../models/account_record.dart';
+import '../models/activity_item.dart';
 import '../models/module.dart';
-import '../models/user_model.dart';
 import '../models/note.dart';
-import '../theme/app_theme.dart';
+import '../models/note_attachment.dart';
+import 'repositories.dart';
 
+/// Thin compatibility facade over [Repositories]. Every method here has the
+/// exact signature and throwing behavior the app and its tests already
+/// depend on - callers reached through this class never see a [Result],
+/// just the value on success or the original exception on failure, same as
+/// before the data layer was split into repositories.
+///
+/// New code (or an existing call site being migrated) should prefer talking
+/// to `Repositories.xxx` directly and handling `Result` explicitly -
+/// `DatabaseHelper` exists so the ~20 call sites that haven't migrated yet,
+/// and every test that pokes this class directly, keep working unchanged.
 class DatabaseHelper {
-  static const String _modulesBox = 'modules';
-  static const String _userBox = 'userBox';
-  static const String _notesBox = 'notes';
+  DatabaseHelper._();
 
-  static Future<void> init() async {
-    await Hive.initFlutter();
-    Hive.registerAdapter(ModuleAdapter());
-    Hive.registerAdapter(UserModelAdapter());
-    Hive.registerAdapter(NoteAdapter());
-    await Hive.openBox<Module>(_modulesBox);
-    await Hive.openBox<UserModel>(_userBox);
-    await Hive.openBox<Note>(_notesBox);
+  /// Unwraps [result]: the value on [Ok], or the original exception
+  /// ([RepositoryError.cause]) on [Err] - falling back to a plain
+  /// [Exception] of the error message on the rare path with no cause.
+  static T _unwrap<T>(Result<T> result) => result.when(
+        ok: (value) => value,
+        err: (error) => throw (error.cause ?? Exception(error.message)),
+      );
 
-    // Restore the saved light/dark preference, if any.
-    if (_users.isNotEmpty) {
-      AppColors.setDark(_users.getAt(0)!.isDarkMode);
-    }
-  }
+  static Future<void> init() => Repositories.init();
+
+  static String? get activeOwnerId => Repositories.ownerContext.ownerId;
+  static set activeOwnerId(String? value) => Repositories.ownerContext.ownerId = value;
+
+  static bool get contentBoxesOpen => Repositories.boxes.contentBoxesOpen;
 
   // --- User / preferences ---
-  static Box<UserModel> get _users => Hive.box<UserModel>(_userBox);
 
-  static Future<void> saveThemePreference(bool isDark) async {
-    if (_users.isEmpty) {
-      await _users.add(UserModel(name: "User", email: "", isDarkMode: isDark));
-    } else {
-      final user = _users.getAt(0)!;
-      user.isDarkMode = isDark;
-      await user.save();
-    }
-  }
+  static Future<void> saveThemePreference(bool isDark) async =>
+      _unwrap(Repositories.preferences.saveThemePreference(isDark));
 
   // --- Modules ---
-  static Box<Module> get _modules => Hive.box<Module>(_modulesBox);
 
-  static List<Module> getAllModules() => _modules.values.toList();
+  static List<Module> getAllModules() => _unwrap(Repositories.modules.getAllModules());
 
-  static List<Module> getRootModules() =>
-      _modules.values.where((m) => m.parentId == null).toList();
+  static List<Module> getRootModules() => _unwrap(Repositories.modules.getRootModules());
 
-  /// Submodules are just [Module]s whose parentId points at [parentId].
   static List<Module> getSubmodules(String parentId) =>
-      _modules.values.where((m) => m.parentId == parentId).toList();
+      _unwrap(Repositories.modules.getSubmodules(parentId));
 
-  static Future<void> addModule(Module module) async {
-    await _modules.add(module);
-  }
+  static List<Module> getProjects() => _unwrap(Repositories.modules.getProjects());
 
-  static Future<void> updateModule(Module module) async {
-    await module.save();
-  }
+  static Future<void> addModule(Module module) async =>
+      _unwrap(Repositories.modules.addModule(module));
 
-  /// Looks up a module by id, or null if it doesn't exist (e.g. it was
-  /// already deleted by a concurrent action). Deliberately not using
-  /// `Iterable.firstWhere` here, since that throws a StateError - and an
-  /// uncaught StateError from a double-tapped delete button would crash
-  /// the app rather than just being a harmless no-op.
-  static Module? _findModule(String moduleId) {
-    for (final m in _modules.values) {
-      if (m.id == moduleId) return m;
-    }
-    return null;
-  }
+  static Future<void> updateModule(Module module) async =>
+      _unwrap(Repositories.modules.updateModule(module));
 
-  static Future<void> deleteModule(String moduleId) async {
-    final module = _findModule(moduleId);
-    if (module == null) return; // already deleted - nothing to do
-
-    // Delete the module along with any submodules that point at it,
-    // and any notes that belong to it.
-    final children = getSubmodules(moduleId);
-    for (final child in children) {
-      await deleteModule(child.id);
-    }
-    for (final note in getNotesForModule(moduleId)) {
-      await note.delete();
-    }
-    await module.delete();
-  }
+  static Future<void> deleteModule(String moduleId) async =>
+      _unwrap(await Repositories.backup.deleteModuleWithBackup(moduleId));
 
   // --- Notes ---
-  static Box<Note> get _notes => Hive.box<Note>(_notesBox);
 
-  static List<Note> getAllNotes() => _notes.values.toList();
+  static List<Note> getAllNotes() => _unwrap(Repositories.notes.getAllNotes());
 
   static List<Note> getNotesForModule(String moduleId) =>
-      _notes.values.where((n) => n.moduleId == moduleId).toList();
+      _unwrap(Repositories.notes.getNotesForModule(moduleId));
 
   static int getNotesCountForModule(String moduleId) =>
-      _notes.values.where((n) => n.moduleId == moduleId).length;
+      _unwrap(Repositories.notes.getNotesCountForModule(moduleId));
 
   static Future<Note> addNote(
     String moduleId, {
     String title = 'Untitled note',
     String content = '',
     List<String>? tags,
-  }) async {
-    final note = Note(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      moduleId: moduleId,
-      title: title,
-      content: content,
-      tags: tags,
-    );
-    await _notes.add(note);
-    return note;
-  }
+    String? aiSource,
+  }) async =>
+      _unwrap(Repositories.notes.addNote(moduleId, title: title, content: content, tags: tags, aiSource: aiSource));
 
   static Future<void> updateNote(Note note,
-      {String? title, String? content, List<String>? tags}) async {
-    await note.update(title: title, content: content, tags: tags);
-  }
+          {String? title, String? content, List<String>? tags, String? aiSource, String? moduleId}) async =>
+      _unwrap(Repositories.notes
+          .updateNote(note, title: title, content: content, tags: tags, aiSource: aiSource, moduleId: moduleId));
 
-  static Future<void> deleteNote(String noteId) async {
-    for (final note in _notes.values) {
-      if (note.id == noteId) {
-        await note.delete();
-        return;
-      }
-    }
-    // Already deleted (e.g. a concurrent delete) - nothing to do.
-  }
+  static Future<void> addAttachment(Note note, NoteAttachment attachment) async =>
+      _unwrap(Repositories.notes.addAttachment(note, attachment));
 
-  /// All distinct tags across every note, with how many notes use each,
-  /// sorted by popularity (most-used first).
-  static List<MapEntry<String, int>> getAllTagsWithCounts() {
-    final counts = <String, int>{};
-    for (final note in _notes.values) {
-      for (final tag in note.tags) {
-        counts[tag] = (counts[tag] ?? 0) + 1;
-      }
-    }
-    final entries = counts.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    return entries;
-  }
+  static Future<void> removeAttachment(Note note, String attachmentId) async =>
+      _unwrap(await Repositories.notes.removeAttachment(note, attachmentId));
 
-  static List<Note> getNotesByTag(String tag) =>
-      _notes.values.where((n) => n.tags.contains(tag)).toList();
+  static Future<void> deleteNote(String noteId) async => _unwrap(Repositories.notes.deleteNote(noteId));
+
+  static List<MapEntry<String, int>> getAllTagsWithCounts() =>
+      _unwrap(Repositories.notes.getAllTagsWithCounts());
+
+  static List<Note> getNotesByTag(String tag) => _unwrap(Repositories.notes.getNotesByTag(tag));
+
+  // --- Activity ---
+
+  static List<ActivityItem> getRecentActivity({
+    int limit = 20,
+    String? moduleId,
+    String? tag,
+    DateTime? after,
+    DateTime? before,
+  }) =>
+      _unwrap(Repositories.activity.getRecentActivity(
+        limit: limit,
+        moduleId: moduleId,
+        tag: tag,
+        after: after,
+        before: before,
+      ));
+
+  // --- Note drafts ---
+
+  static Map<String, dynamic>? getDraft(String noteId) => Repositories.notes.getDraft(noteId);
+
+  static Future<void> saveDraft(String noteId,
+          {required String title, required String content, required List<String> tags}) async =>
+      _unwrap(Repositories.notes.saveDraft(noteId, title: title, content: content, tags: tags));
+
+  static Future<void> clearDraft(String noteId) async => _unwrap(Repositories.notes.clearDraft(noteId));
+
+  // --- Accounts ---
+
+  static bool get hasAnyAccount => Repositories.accounts.hasAnyAccount;
+
+  static int get accountCount => Repositories.accounts.accountCount;
+
+  static AccountRecord? getAccountById(String id) => Repositories.accounts.getAccountById(id);
+
+  static AccountRecord? getAccountByUsername(String username) =>
+      Repositories.accounts.getAccountByUsername(username);
+
+  static List<AccountRecord> getAllAccounts() => Repositories.accounts.getAllAccounts();
+
+  static Future<void> saveAccount(AccountRecord account) async =>
+      _unwrap(Repositories.accounts.saveAccount(account));
+
+  static Future<void> deleteAccount(String id) async => _unwrap(Repositories.accounts.deleteAccount(id));
+
+  // --- Ownership admin (steps 42-44) ---
+
+  static Future<void> claimOrphanedContent(String ownerId) async =>
+      _unwrap(Repositories.accounts.claimOrphanedContent(ownerId));
+
+  static Future<void> deleteContentForOwner(String ownerId) async =>
+      _unwrap(Repositories.accounts.deleteContentForOwner(ownerId));
+
+  static Future<void> migrateContentEncryptionKey(Uint8List newKey) async => _unwrap(
+      await Repositories.accounts.migrateContentEncryptionKey(newKey, backup: Repositories.backup));
 
   // --- Export / Import ---
 
-  /// A JSON-serializable snapshot of every module and note.
-  static Map<String, dynamic> exportData() {
-    return {
-      'version': 1,
-      'exportedAt': DateTime.now().toIso8601String(),
-      'modules': _modules.values
-          .map((m) => {
-                'id': m.id,
-                'title': m.title,
-                'parentId': m.parentId,
-                'lastOpenedAt': m.lastOpenedAt?.toIso8601String(),
-                'iconName': m.iconName,
-                'description': m.description,
-              })
-          .toList(),
-      'notes': _notes.values
-          .map((n) => {
-                'id': n.id,
-                'moduleId': n.moduleId,
-                'title': n.title,
-                'content': n.content,
-                'createdAt': n.createdAt.toIso8601String(),
-                'updatedAt': n.updatedAt.toIso8601String(),
-                'tags': n.tags,
-              })
-          .toList(),
-    };
-  }
+  static Map<String, dynamic> exportData() => Repositories.backup.exportData();
 
-  static String exportDataAsJson() =>
-      const JsonEncoder.withIndent('  ').convert(exportData());
+  static String exportDataAsJson() => Repositories.backup.exportDataAsJson();
 
-  /// Replaces every module and note with the contents of a previously
-  /// exported JSON string. Throws a [FormatException] if [jsonStr] doesn't
-  /// look like a 42 Guides export.
-  static Future<void> importDataFromJson(String jsonStr) async {
-    final decoded = jsonDecode(jsonStr);
-    if (decoded is! Map<String, dynamic> ||
-        decoded['modules'] is! List ||
-        decoded['notes'] is! List) {
-      throw const FormatException('Not a valid 42 Guides export file.');
-    }
+  static Future<void> importDataFromJson(String jsonStr) async =>
+      _unwrap(await Repositories.backup.importDataFromJson(jsonStr));
 
-    final modulesJson = decoded['modules'] as List;
-    final notesJson = decoded['notes'] as List;
+  static Future<void> restoreBackupFromJson(String jsonStr) async =>
+      _unwrap(await Repositories.backup.restoreBackupFromJson(jsonStr));
 
-    await _modules.clear();
-    await _notes.clear();
+  static Future<void> finishInterruptedImport() => Repositories.backup.finishInterruptedImport();
 
-    for (final entry in modulesJson) {
-      final map = entry as Map<String, dynamic>;
-      await _modules.add(Module(
-        id: map['id'] as String,
-        title: map['title'] as String,
-        parentId: map['parentId'] as String?,
-        lastOpenedAt: map['lastOpenedAt'] != null
-            ? DateTime.parse(map['lastOpenedAt'] as String)
-            : null,
-        iconName: map['iconName'] as String? ?? 'folder',
-        description: map['description'] as String? ?? '',
-      ));
-    }
+  static Map<String, dynamic> exportBackupData() => Repositories.backup.exportBackupData();
 
-    for (final entry in notesJson) {
-      final map = entry as Map<String, dynamic>;
-      await _notes.add(Note(
-        id: map['id'] as String,
-        moduleId: map['moduleId'] as String,
-        title: map['title'] as String,
-        content: map['content'] as String? ?? '',
-        createdAt: map['createdAt'] != null
-            ? DateTime.parse(map['createdAt'] as String)
-            : null,
-        updatedAt: map['updatedAt'] != null
-            ? DateTime.parse(map['updatedAt'] as String)
-            : null,
-        tags: (map['tags'] as List?)?.map((t) => t.toString()).toList(),
-      ));
-    }
-  }
+  static String exportBackupAsJson() => Repositories.backup.exportBackupAsJson();
 
   // --- Danger zone ---
 
-  /// Deletes every module and note. Leaves the user's profile and theme
-  /// preference untouched.
-  static Future<void> clearAllData() async {
-    await _modules.clear();
-    await _notes.clear();
-  }
+  static Future<void> clearAllData() async => _unwrap(await Repositories.backup.clearAllData());
 }

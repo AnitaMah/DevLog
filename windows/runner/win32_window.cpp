@@ -145,8 +145,23 @@ bool Win32Window::Create(const std::wstring& title,
   }
 
   UpdateTheme(window);
+  RoundCorners(window);
 
   return OnCreate();
+}
+
+void Win32Window::RoundCorners(HWND const window) {
+  // Windows 11 (build 22000+) rounds window corners through DWM. The
+  // attribute and its values aren't in older SDK headers, so they're spelled
+  // out here rather than relying on DWMWA_WINDOW_CORNER_PREFERENCE /
+  // DWMWCP_ROUND being declared. On Windows 10 the call simply fails and the
+  // window stays square, which is the correct fallback - matches the app's
+  // own rounded spatial panel inside it.
+  const DWORD kCornerPreferenceAttribute = 33;
+  const UINT kCornerPreferenceRound = 2;
+  UINT preference = kCornerPreferenceRound;
+  DwmSetWindowAttribute(window, kCornerPreferenceAttribute, &preference,
+                        sizeof(preference));
 }
 
 bool Win32Window::Show() {

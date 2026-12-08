@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:hive/hive.dart';
+import 'package:dev_log/components/svg_icon.dart';
 import 'package:dev_log/models/user_model.dart';
 import 'package:dev_log/theme/app_theme.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:io';
+
+import 'package:dev_log/helpers/image_sanitizer.dart';
+import 'package:dev_log/helpers/picked_file_validation.dart';
 
 class EditProfileScreen extends StatefulWidget {
   const EditProfileScreen({super.key});
@@ -42,8 +46,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   Future<void> _pickAvatar() async {
     final pickedFile = await ImagePicker().pickImage(source: ImageSource.gallery);
-    if (pickedFile != null) {
-      setState(() => _selectedAvatar = File(pickedFile.path));
+    if (pickedFile == null) return;
+
+    try {
+      await validatePickedImage(pickedFile);
+      final sanitizedPath = await sanitizeAndStoreImage(pickedFile.path);
+      if (mounted) setState(() => _selectedAvatar = File(sanitizedPath));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
     }
   }
 
@@ -72,7 +84,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             Align(
               alignment: Alignment.centerLeft,
               child: IconButton(
-                icon: Icon(Icons.arrow_back, color: AppColors.textPrimary),
+                icon: SvgIcon('arrow-left', color: AppColors.textPrimary),
                 onPressed: () => Navigator.pop(context),
               ),
             ),
@@ -84,7 +96,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 backgroundColor: AppColors.cardBackground,
                 backgroundImage: _selectedAvatar != null ? FileImage(_selectedAvatar!) : null,
                 child: _selectedAvatar == null
-                    ? Icon(Icons.person, size: 50, color: AppColors.textDisabled)
+                    ? SvgIcon('user-round', size: 50, color: AppColors.textDisabled)
                     : null,
               ),
             ),
@@ -96,7 +108,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             ElevatedButton(
               onPressed: _saveProfile,
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.accentPurple,
+                backgroundColor: AppColors.accent,
                 minimumSize: const Size(double.infinity, 50),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(AppRadius.md),
@@ -104,7 +116,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               ),
               child: const Text(
                 "Save Changes",
-                style: TextStyle(color: Colors.white),
+                style: TextStyle(color: AppColors.accentOnColor),
               ),
             ),
           ],

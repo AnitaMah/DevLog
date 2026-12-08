@@ -5,7 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:dev_log/database/database_helper.dart';
 import 'package:dev_log/theme/app_theme.dart';
 import 'package:dev_log/components/edit_profile_screen.dart';
+import 'package:dev_log/components/svg_icon.dart';
+import 'package:dev_log/helpers/demo_content.dart';
 import 'package:dev_log/helpers/folder_import.dart';
+import 'package:dev_log/screens/auth/auth_gate.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -23,11 +26,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _exportData() async {
     final json = DatabaseHelper.exportDataAsJson();
     final defaultName =
-        '42guides-export-${DateTime.now().toIso8601String().split('T').first}.json';
+        'devlog-export-${DateTime.now().toIso8601String().split('T').first}.json';
 
     try {
       final path = await FilePicker.platform.saveFile(
-        dialogTitle: 'Export 42 Guides data',
+        dialogTitle: 'Export DevLog data',
         fileName: defaultName,
         type: FileType.custom,
         allowedExtensions: ['json'],
@@ -43,7 +46,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _importData() async {
     final result = await FilePicker.platform.pickFiles(
-      dialogTitle: 'Import 42 Guides data',
+      dialogTitle: 'Import DevLog data',
       type: FileType.custom,
       allowedExtensions: ['json'],
     );
@@ -57,7 +60,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: Text("Import data?", style: TextStyle(color: AppColors.textPrimary)),
         content: Text(
           "This replaces every module and note currently in the app with "
-          "the contents of the selected file. This can't be undone.",
+          "the contents of the selected file. A safety copy of your current "
+          "data is saved first - pick it up from Restore backup if you need "
+          "it back.",
           style: TextStyle(color: AppColors.textSecondary),
         ),
         actions: [
@@ -79,8 +84,90 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await DatabaseHelper.importDataFromJson(contents);
       _showMessage('Import complete.');
     } catch (e) {
-      _showMessage('Import failed: not a valid 42 Guides export file.');
+      // The validator names the field it choked on, which is far more use
+      // than "not a valid file" when someone is trying to fix an export by
+      // hand. Nothing was replaced - the check runs before any write.
+      _showMessage('Import failed, your data is unchanged. ${_reasonFor(e)}');
     }
+  }
+
+  /// A one-line reason for a failed import or restore. Validation failures
+  /// carry a useful message; anything else (an unreadable file, a full
+  /// disk) doesn't, so it stays generic.
+  String _reasonFor(Object error) => error is FormatException
+      ? 'Not a valid DevLog file: ${error.message}'
+      : 'Could not read the file.';
+
+  Future<void> _createBackup() async {
+    final json = DatabaseHelper.exportBackupAsJson();
+    final defaultName =
+        'devlog-backup-${DateTime.now().toIso8601String().split('T').first}.json';
+
+    try {
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'Save DevLog backup',
+        fileName: defaultName,
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      );
+      if (path == null) return; // user cancelled
+
+      await File(path).writeAsString(json);
+      _showMessage('Backup saved to $path');
+    } catch (e) {
+      _showMessage('Backup failed: $e');
+    }
+  }
+
+  Future<void> _restoreBackup() async {
+    final result = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Select a DevLog backup',
+      type: FileType.custom,
+      allowedExtensions: ['json'],
+    );
+    final path = result?.files.single.path;
+    if (path == null) return; // user cancelled
+    if (!mounted) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: AppColors.sidebarBackground,
+        title: Text("Restore backup?", style: TextStyle(color: AppColors.textPrimary)),
+        content: Text(
+          "This replaces every module, note, and your profile/theme with "
+          "the contents of the selected backup. This can't be undone.",
+          style: TextStyle(color: AppColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text("Cancel"),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text("Restore", style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      final contents = await File(path).readAsString();
+      await DatabaseHelper.restoreBackupFromJson(contents);
+      if (mounted) setState(() {}); // picks up a restored dark-mode preference
+      _showMessage('Restore complete.');
+    } catch (e) {
+      _showMessage('Restore failed, your data is unchanged. ${_reasonFor(e)}');
+    }
+  }
+
+  Future<void> _loadDemoContent() async {
+    final before = DatabaseHelper.getRootModules().length;
+    await seedDemoContent();
+    final added = DatabaseHelper.getRootModules().length > before;
+    _showMessage(added ? 'Demo content loaded.' : 'Demo content already loaded.');
   }
 
   Future<void> _confirmClearAllData() async {
@@ -90,8 +177,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         backgroundColor: AppColors.sidebarBackground,
         title: Text("Clear all data?", style: TextStyle(color: AppColors.textPrimary)),
         content: Text(
-          "This permanently deletes every module and note. Your profile and theme "
-          "preference are kept. This can't be undone.",
+          "This deletes every module and note. Your profile and theme "
+          "preference are kept. A safety copy is saved first - pick it up "
+          "from Restore backup if you need it back.",
           style: TextStyle(color: AppColors.textSecondary),
         ),
         actions: [
@@ -107,14 +195,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
 
-    if (confirmed == true) {
+    if (confirmed != true) return;
+
+    try {
       await DatabaseHelper.clearAllData();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("All modules and notes deleted.")),
-        );
-      }
+      _showMessage("All modules and notes deleted.");
+    } catch (e) {
+      // clearAllData refuses to delete anything it couldn't back up first.
+      _showMessage("Nothing was deleted: the safety copy could not be saved.");
     }
+  }
+
+  /// "Lock now" and "Sign out", plus whose session it is.
+  ///
+  /// This is the only way out of a signed-in session from inside the app -
+  /// without it, [SessionController.signOut] would only be reachable from the
+  /// lock screen.
+  List<Widget>? _sessionTiles() {
+    final session = SessionScope.maybeOf(context);
+    if (session == null) return null;
+    final username = session.username;
+
+    return [
+      _SettingsTile(
+        icon: 'lock',
+        title: "Lock now",
+        subtitle: username == null
+            ? null
+            : "Signed in as $username. Locking drops the key until you type "
+                "your password again.",
+        trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
+        onTap: session.lock,
+      ),
+      _SettingsTile(
+        icon: 'log-out',
+        title: "Sign out",
+        onTap: session.signOut,
+      ),
+    ];
   }
 
   @override
@@ -130,11 +248,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
         children: [
           _SectionHeader("Appearance"),
           _SettingsTile(
-            icon: AppColors.isDark ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
+            icon: AppColors.isDark ? 'moon' : 'sun',
             title: "Dark mode",
             trailing: Switch(
               value: AppColors.isDark,
-              activeColor: AppColors.accentPurple,
+              activeColor: AppColors.accent,
               onChanged: (value) {
                 setState(() {
                   AppColors.setDark(value);
@@ -146,49 +264,74 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: AppSpacing.xl),
           _SectionHeader("Account"),
           _SettingsTile(
-            icon: Icons.person_outline,
+            icon: 'user-round',
             title: "Edit profile",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (context) => const EditProfileScreen()),
             ),
           ),
+          // Null when a screen was mounted without the session around it (a
+          // test, a tool) - there is nothing to lock in that case.
+          ...?_sessionTiles(),
           const SizedBox(height: AppSpacing.xl),
           _SectionHeader("Data"),
           _SettingsTile(
-            icon: Icons.folder_open_outlined,
+            icon: 'folder-open',
             title: "Import code folder",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: () => importCodeFolder(context),
           ),
           _SettingsTile(
-            icon: Icons.note_add_outlined,
+            icon: 'file-plus',
             title: "Import files",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: () => importFiles(context),
           ),
           _SettingsTile(
-            icon: Icons.upload_outlined,
+            icon: 'upload-cloud',
             title: "Export data",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: _exportData,
           ),
           _SettingsTile(
-            icon: Icons.download_outlined,
+            icon: 'download',
             title: "Import data",
-            trailing: Icon(Icons.chevron_right, color: AppColors.textDisabled),
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
             onTap: _importData,
           ),
           _SettingsTile(
-            icon: Icons.delete_outline,
+            icon: 'cloud-upload',
+            title: "Backup",
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
+            onTap: _createBackup,
+          ),
+          _SettingsTile(
+            icon: 'history',
+            title: "Restore",
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
+            onTap: _restoreBackup,
+          ),
+          _SettingsTile(
+            icon: 'trash',
             title: "Clear all data",
             titleColor: Colors.red,
             onTap: _confirmClearAllData,
           ),
           const SizedBox(height: AppSpacing.xl),
+          _SectionHeader("Developer"),
+          _SettingsTile(
+            icon: 'file-plus',
+            title: "Load demo content",
+            subtitle: "Adds the Terminal Dark + Spatial mockup's sample modules, "
+                "notes, tags, and projects, for testing the redesign against it.",
+            trailing: SvgIcon('chevron-right', color: AppColors.textDisabled),
+            onTap: _loadDemoContent,
+          ),
+          const SizedBox(height: AppSpacing.xl),
           _SectionHeader("About"),
-          _SettingsTile(icon: Icons.info_outline, title: "42 Guides — version 1.0.0"),
+          _SettingsTile(icon: 'info', title: "DevLog — version 1.1.0"),
         ],
       ),
     );
@@ -211,8 +354,9 @@ class _SectionHeader extends StatelessWidget {
 }
 
 class _SettingsTile extends StatelessWidget {
-  final IconData icon;
+  final String icon;
   final String title;
+  final String? subtitle;
   final Color? titleColor;
   final Widget? trailing;
   final VoidCallback? onTap;
@@ -220,6 +364,7 @@ class _SettingsTile extends StatelessWidget {
   const _SettingsTile({
     required this.icon,
     required this.title,
+    this.subtitle,
     this.titleColor,
     this.trailing,
     this.onTap,
@@ -239,8 +384,18 @@ class _SettingsTile extends StatelessWidget {
           side: BorderSide(color: AppColors.cardBorder),
         ),
         child: ListTile(
-          leading: Icon(icon, color: titleColor ?? AppColors.textSecondary),
+          leading: SvgIcon(icon, color: titleColor ?? AppColors.textSecondary),
           title: Text(title, style: TextStyle(color: titleColor ?? AppColors.textPrimary)),
+          subtitle: subtitle == null
+              ? null
+              : Text(
+                  subtitle!,
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                    height: 1.35,
+                  ),
+                ),
           trailing: trailing,
           onTap: onTap,
         ),
