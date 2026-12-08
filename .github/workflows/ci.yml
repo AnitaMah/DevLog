@@ -2,7 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # devlog is the working branch commits actually land on day to day;
+    # main alone meant this workflow had never once run against this repo's
+    # real history - every push went straight to devlog with no CI gate.
+    branches: [main, devlog]
   pull_request:
 
 jobs:
@@ -11,6 +14,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history, not just the tip commit - gitleaks (below) scans
+          # every commit being pushed/PR'd, which a shallow (depth-1)
+          # checkout would silently truncate to just the last one.
+          fetch-depth: 0
 
       - uses: subosito/flutter-action@v2
         with:
@@ -24,7 +32,27 @@ jobs:
       # warnings and errors still fail it.
       - run: flutter analyze --no-fatal-infos
 
-      - run: flutter test
+      # Auth, session, lockout, password-policy and crash-log coverage as
+      # its own named step (step 41) - a failure there is distinguishable
+      # at a glance from a failure anywhere else in the suite, which the
+      # single `flutter test` below would otherwise bury.
+      - name: Auth test suite
+        run: >
+          flutter test
+          test/auth_service_test.dart
+          test/auth_screens_test.dart
+          test/session_test.dart
+          test/password_policy_test.dart
+          test/crash_log_test.dart
+
+      - run: flutter test --coverage
+
+      # lib/database and lib/core are where a silent regression is most
+      # costly (storage, auth, crash reporting) - this fails the build if
+      # either drops below its calibrated floor. See tool/check_coverage.dart
+      # for the thresholds and how they were picked.
+      - name: Coverage gate (lib/database, lib/core)
+        run: dart run tool/check_coverage.dart
 
       # Surfaces outdated deps (incl. file_picker, syncfusion_flutter_pdf,
       # html) without failing the build - informational only.
@@ -37,3 +65,12 @@ jobs:
         with:
           scan-args: |-
             --lockfile=pubspec.lock
+
+      # Secret scanning - promised earlier (step 41's security checklist)
+      # but never actually wired up. Scans every commit on the push/PR, not
+      # just the working tree, so a secret added then "removed" in a later
+      # commit still fails the build.
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
