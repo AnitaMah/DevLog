@@ -18,6 +18,7 @@ const _navIcons = [
   ('panel', "Projects"),
   ('file-pdf', "Notes"),
   ('tag', "Tags"),
+  ('upload-cloud', "Import"),
 ];
 
 /// Left sidebar matching the "Terminal Dark" design reference: logo, a
@@ -180,8 +181,8 @@ class Sidebar extends StatelessWidget {
                     _NavItem(
                       icon: 'gear',
                       label: "Settings",
-                      selected: currentIndex == 4,
-                      onTap: () => onIndexSelected(4),
+                      selected: currentIndex == 5,
+                      onTap: () => onIndexSelected(5),
                     ),
                     const _SidebarFooterRow(),
                   ],

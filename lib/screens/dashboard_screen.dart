@@ -5,6 +5,7 @@ import 'package:dev_log/components/main_top_bar.dart' show createNoteFlow;
 import 'package:dev_log/layout/home_content.dart';
 import 'package:dev_log/layout/sidebar.dart';
 import 'package:dev_log/layout/spatial_shell.dart';
+import 'package:dev_log/screens/import_screen.dart';
 import 'package:dev_log/screens/notes_screen.dart';
 import 'package:dev_log/screens/projects_screen.dart';
 import 'package:dev_log/screens/settings_screen.dart';
@@ -85,6 +86,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         const ProjectsScreen(),
                         NotesScreen(searchFocusNode: _notesSearchFocusNode),
                         const TagsScreen(),
+                        const ImportScreen(),
                         const SettingsScreen(),
                       ],
                     ),
