@@ -5,6 +5,7 @@ import '../models/note.dart';
 import '../models/note_attachment.dart';
 import 'hive_boxes.dart';
 import 'owner_context.dart';
+import 'record_index.dart';
 
 /// Note storage: CRUD, tags, attachments and drafts, scoped to the
 /// signed-in owner. Every read throws (via [Result.err]) when there's no
@@ -14,6 +15,19 @@ class NoteRepository {
 
   final HiveBoxes _boxes;
   final OwnerContext _owner;
+
+  /// Groups every note by ownerId/moduleId, so the collection queries below
+  /// look ids up instead of scanning `_boxes.notes.values`. `ownerId` is
+  /// included because an owner's view also includes ownerless (pre-account)
+  /// content - see [OwnerContext.isOwnedBy].
+  late final RecordIndex<Note> _index = RecordIndex<Note>(() => _boxes.notes, idOf: (n) => n.id);
+  late final GroupIndex<Note, String?> _byOwner = _index.groupBy((n) => n.ownerId);
+  late final GroupIndex<Note, String> _byModule = _index.groupBy((n) => n.moduleId);
+
+  Set<String> _ownedNoteIds(String owner) => {..._byOwner.idsFor(owner), ..._byOwner.idsFor(null)};
+
+  List<Note> _resolveNotes(Iterable<String> ids) =>
+      [for (final id in ids) if (_index.byId(id) != null) _index.byId(id) as Note];
 
   Result<String> _requireOwnerId() {
     final id = _owner.ownerId;
@@ -52,21 +66,18 @@ class NoteRepository {
   }
 
   Result<List<Note>> getAllNotes() => _requireOwnerId().when(
-        ok: (owner) => Ok(_boxes.notes.values.where((n) => _owner.isOwnedBy(n.ownerId)).toList()),
+        ok: (owner) => Ok(_resolveNotes(_ownedNoteIds(owner))),
         err: Err.new,
       );
 
   Result<List<Note>> getNotesForModule(String moduleId) => _requireOwnerId().when(
-        ok: (owner) => Ok(_boxes.notes.values
-            .where((n) => _owner.isOwnedBy(n.ownerId) && n.moduleId == moduleId)
-            .toList()),
+        ok: (owner) =>
+            Ok(_resolveNotes(_ownedNoteIds(owner).intersection(_byModule.idsFor(moduleId)))),
         err: Err.new,
       );
 
   Result<int> getNotesCountForModule(String moduleId) => _requireOwnerId().when(
-        ok: (owner) => Ok(_boxes.notes.values
-            .where((n) => _owner.isOwnedBy(n.ownerId) && n.moduleId == moduleId)
-            .length),
+        ok: (owner) => Ok(_ownedNoteIds(owner).intersection(_byModule.idsFor(moduleId)).length),
         err: Err.new,
       );
 
@@ -92,6 +103,7 @@ class NoteRepository {
           ownerId: owner,
         );
         _boxes.notes.put(note.id, note);
+        _index.put(note.id, note);
         return Ok(note);
       },
       err: Err.new,
@@ -111,6 +123,7 @@ class NoteRepository {
       if (moduleError != null) return Err(moduleError);
     }
     note.update(title: title, content: content, tags: tags, aiSource: aiSource, moduleId: moduleId);
+    _index.put(note.key, note);
     return const Ok(null);
   }
 
@@ -145,13 +158,19 @@ class NoteRepository {
 
           final direct = _boxes.notes.get(noteId);
           if (direct != null && direct.id == noteId) {
-            if (_owner.isOwnedBy(direct.ownerId)) direct.delete();
+            if (_owner.isOwnedBy(direct.ownerId)) {
+              final key = direct.key;
+              direct.delete();
+              _index.remove(key);
+            }
             return const Ok(null);
           }
 
           for (final note in _boxes.notes.values) {
             if (note.id == noteId && _owner.isOwnedBy(note.ownerId)) {
+              final key = note.key;
               note.delete();
+              _index.remove(key);
               return const Ok(null);
             }
           }

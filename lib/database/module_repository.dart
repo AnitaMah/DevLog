@@ -4,6 +4,7 @@ import '../models/note.dart';
 import 'hive_boxes.dart';
 import 'note_repository.dart';
 import 'owner_context.dart';
+import 'record_index.dart';
 
 /// Module storage: CRUD plus the submodule/project queries, scoped to the
 /// signed-in owner. Every read throws (via [Result.err]) when there's no
@@ -19,6 +20,21 @@ class ModuleRepository {
   final OwnerContext _owner;
   final NoteRepository _notes;
 
+  /// Groups every module by ownerId/parentId/isProject, so the collection
+  /// queries below look ids up instead of scanning `_boxes.modules.values`.
+  /// `ownerId` is included because an owner's view also includes ownerless
+  /// (pre-account) content - see [OwnerContext.isOwnedBy].
+  late final RecordIndex<Module> _index =
+      RecordIndex<Module>(() => _boxes.modules, idOf: (m) => m.id);
+  late final GroupIndex<Module, String?> _byOwner = _index.groupBy((m) => m.ownerId);
+  late final GroupIndex<Module, String?> _byParent = _index.groupBy((m) => m.parentId);
+  late final GroupIndex<Module, bool> _byIsProject = _index.groupBy((m) => m.isProject);
+
+  Set<String> _ownedModuleIds(String owner) => {..._byOwner.idsFor(owner), ..._byOwner.idsFor(null)};
+
+  List<Module> _resolveModules(Iterable<String> ids) =>
+      [for (final id in ids) if (_index.byId(id) != null) _index.byId(id) as Module];
+
   Result<String> _requireOwnerId() {
     final id = _owner.ownerId;
     if (id == null) {
@@ -29,28 +45,26 @@ class ModuleRepository {
   }
 
   Result<List<Module>> getAllModules() => _requireOwnerId().when(
-        ok: (owner) => Ok(_boxes.modules.values.where((m) => _owner.isOwnedBy(m.ownerId)).toList()),
+        ok: (owner) => Ok(_resolveModules(_ownedModuleIds(owner))),
         err: Err.new,
       );
 
   Result<List<Module>> getRootModules() => _requireOwnerId().when(
-        ok: (owner) => Ok(_boxes.modules.values
-            .where((m) => _owner.isOwnedBy(m.ownerId) && m.parentId == null)
-            .toList()),
+        ok: (owner) =>
+            Ok(_resolveModules(_ownedModuleIds(owner).intersection(_byParent.idsFor(null)))),
         err: Err.new,
       );
 
   /// Submodules are just [Module]s whose parentId points at [parentId].
   Result<List<Module>> getSubmodules(String parentId) => _requireOwnerId().when(
-        ok: (owner) => Ok(_boxes.modules.values
-            .where((m) => _owner.isOwnedBy(m.ownerId) && m.parentId == parentId)
-            .toList()),
+        ok: (owner) =>
+            Ok(_resolveModules(_ownedModuleIds(owner).intersection(_byParent.idsFor(parentId)))),
         err: Err.new,
       );
 
   Result<List<Module>> getProjects() => _requireOwnerId().when(
-        ok: (owner) => Ok(
-            _boxes.modules.values.where((m) => _owner.isOwnedBy(m.ownerId) && m.isProject).toList()),
+        ok: (owner) =>
+            Ok(_resolveModules(_ownedModuleIds(owner).intersection(_byIsProject.idsFor(true)))),
         err: Err.new,
       );
 
@@ -111,6 +125,7 @@ class ModuleRepository {
         module.updatedAt ??= DateTime.now();
         module.ownerId = owner;
         _boxes.modules.put(module.id, module);
+        _index.put(module.id, module);
         return const Ok(null);
       },
       err: Err.new,
@@ -120,6 +135,7 @@ class ModuleRepository {
   Result<void> updateModule(Module module) {
     module.updatedAt = DateTime.now();
     module.save();
+    _index.put(module.key, module);
     return const Ok(null);
   }
 
@@ -159,9 +175,11 @@ class ModuleRepository {
     final notes = _notes.getNotesForModule(moduleId);
     if (notes is Ok<List<Note>>) {
       for (final note in notes.value) {
-        note.delete();
+        _notes.deleteNote(note.id);
       }
     }
+    final key = module.key;
     module.delete();
+    _index.remove(key);
   }
 }
